@@ -1,14 +1,14 @@
 {
   "id": "./",
-  "name": "Club Shopper — Warehouse Club Optimizer",
-  "short_name": "Club Shopper",
+  "name": "AisleLooper — Warehouse Club Optimizer",
+  "short_name": "AisleLooper",
   "description": "Compare Costco Southlake (#669) vs. Sam's Club Keller and shop the fastest walk-in to walk-out route.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#f1f5f9",
-  "theme_color": "#ffffff",
+  "background_color": "#F6F4EF",
+  "theme_color": "#F6F4EF",
   "icons": [
     {
       "src": "./apple-touch-icon.png",

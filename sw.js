@@ -1,9 +1,9 @@
 // =============================================================================
-// Club Shopper — Offline-First Service Worker (Static GitHub Pages Subpath Safe)
-// Cache-First + Stale-While-Revalidate so warehouse dead-zones / lie-fi never hang
+// AisleLooper — Offline-First Service Worker (Cloudflare Pages & Subpath Safe)
+// Cache-First + Stale-While-Revalidate for static shell; NEVER caches /api/
 // =============================================================================
 
-const CACHE_NAME = 'club-shopper-v2';
+const CACHE_NAME = 'aislelooper-v3';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const PRECACHE_URLS = [
   './maps.js',
   './parser.js',
   './pricing.js',
+  './sync.js',
   './app.js',
   './manifest.json',
   './apple-touch-icon.png',
@@ -50,6 +51,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // NEVER cache live sync or API requests
+  if (url.pathname.startsWith('/api/')) return;
 
   // Navigation requests: serve cached index immediately (zero lie-fi hang) and revalidate in background
   if (req.mode === 'navigate') {

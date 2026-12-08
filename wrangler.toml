@@ -1,0 +1,22 @@
+# =============================================================================
+# AisleLooper (aislelooper.com) — Cloudflare Pages Configuration
+# Deploy: npx wrangler pages deploy . --project-name=aislelooper
+# =============================================================================
+
+name = "aislelooper"
+compatibility_date = "2025-01-01"
+pages_build_output_dir = "."
+
+# Household Live Sync KV Store (Functions binding: env.AISLELOOPER_KV)
+# Setup steps:
+#   1. Create the KV namespace:
+#        npx wrangler kv namespace create AISLELOOPER_KV
+#   2. Replace the placeholder IDs below (or configure the AISLELOOPER_KV
+#      binding in Cloudflare Dashboard -> Workers & Pages -> aislelooper ->
+#      Settings -> Bindings).
+#   3. Set the private family sync secret (never commit secrets to git):
+#        npx wrangler pages secret put FAMILY_SYNC_KEY --project-name=aislelooper
+[[kv_namespaces]]
+binding = "AISLELOOPER_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+preview_id = "REPLACE_WITH_YOUR_PREVIEW_KV_NAMESPACE_ID"
