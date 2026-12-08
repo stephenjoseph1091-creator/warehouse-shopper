@@ -1,0 +1,2265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Club Shopper" />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="180x180" href="./apple-touch-icon.png" />
+  <title>Club Shopper — Costco Southlake (#669) vs. Sam's Club Keller</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            costcoBlue: '#005DAA',
+            costcoBlueDark: '#004785',
+            costcoRed: '#E31837',
+            samsBlue: '#0067A0',
+            samsTeal: '#00857C',
+            samsDark: '#004B75',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --header-height: 101px;
+    }
+
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: contain;
+    }
+
+    /* iOS Safe-Area Support */
+    .safe-header {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+    }
+    .safe-main {
+      padding-bottom: calc(1.75rem + env(safe-area-inset-bottom, 0px));
+      padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+      padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+    }
+    @media (min-width: 640px) {
+      .safe-main {
+        padding-left: max(1.5rem, env(safe-area-inset-left, 0px));
+        padding-right: max(1.5rem, env(safe-area-inset-right, 0px));
+      }
+    }
+    .safe-toast {
+      bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+    }
+    .safe-modal {
+      padding-top: max(1rem, env(safe-area-inset-top, 0px));
+      padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+      padding-left: max(1rem, env(safe-area-inset-left, 0px));
+      padding-right: max(1rem, env(safe-area-inset-right, 0px));
+    }
+
+    #shopModeHud {
+      top: var(--header-height, 101px);
+    }
+
+    /* Keep vertical page scrolling smooth over the floor plan on touch screens */
+    #mapCanvas {
+      touch-action: pan-y;
+    }
+
+    /* Prevent iOS Safari auto-zoom on form controls */
+    @media (max-width: 767px) {
+      input[type="text"],
+      input[type="number"],
+      input[type="search"],
+      textarea,
+      select {
+        font-size: 16px;
+      }
+    }
+
+    /* Draggable Zone Pin Styling */
+    .zone-pin {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: grab;
+      transition: box-shadow 0.15s ease, transform 0.12s ease, border-color 0.15s ease;
+      z-index: 20;
+    }
+    /* On touch devices, allow vertical page scrolling over unselected pins;
+       tapping a pin selects it (enabling touch-action: none for dragging or tap-to-move). */
+    @media (pointer: coarse) {
+      .zone-pin {
+        touch-action: pan-y;
+      }
+      .zone-pin.is-selected,
+      .zone-pin.is-dragging {
+        touch-action: none;
+      }
+    }
+    .zone-pin:hover { z-index: 30; }
+    .zone-pin.is-locked {
+      cursor: default;
+      touch-action: pan-y;
+    }
+    .zone-pin.is-dragging {
+      cursor: grabbing;
+      z-index: 50;
+      transform: translate(-50%, -50%) scale(1.08);
+      box-shadow: 0 14px 28px -6px rgba(15, 23, 42, 0.28), 0 4px 10px -2px rgba(0, 93, 170, 0.22);
+      transition: none;
+    }
+    .zone-pin.is-selected {
+      z-index: 40;
+      box-shadow: 0 0 0 3px rgba(227, 24, 55, 0.35), 0 8px 18px -4px rgba(15, 23, 42, 0.2);
+    }
+
+    /* Pulsing ring for the next active stop */
+    @keyframes nextStopPulse {
+      0% { box-shadow: 0 0 0 0 rgba(227, 24, 55, 0.55); }
+      70% { box-shadow: 0 0 0 11px rgba(227, 24, 55, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(227, 24, 55, 0); }
+    }
+    .zone-pin.is-next-stop {
+      z-index: 35;
+      animation: nextStopPulse 1.8s infinite;
+    }
+
+    /* Animated dashed route line */
+    @keyframes dashFlow {
+      to { stroke-dashoffset: -24; }
+    }
+    .route-path-animated {
+      animation: dashFlow 1.4s linear infinite;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-100/80 text-slate-900 min-h-[100dvh] flex flex-col">
+
+  <!-- ===================================================================== -->
+  <!-- TOP NAVIGATION HEADER                                                 -->
+  <!-- ===================================================================== -->
+  <header id="appHeader" class="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs safe-header">
+    <div class="max-w-[1440px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2.5">
+      <!-- Brand -->
+      <div class="flex items-center gap-2.5">
+        <div id="headerBrandIcon" class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-sm shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 id="headerTitle" class="text-sm sm:text-lg font-extrabold tracking-tight text-slate-900">
+              Warehouse Club Optimizer
+            </h1>
+            <span id="headerStoreBadge" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+              Southlake &amp; Keller
+            </span>
+          </div>
+          <p id="headerSubtitle" class="text-[11px] sm:text-xs text-slate-500 hidden sm:block">
+            Compare Costco Southlake (#669) vs. Sam's Club Keller (201 Golden Triangle Blvd)
+          </p>
+        </div>
+      </div>
+
+      <!-- Right Action Buttons -->
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <button id="shareListBtn" title="Share or copy optimized checklist" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition active:scale-95 border border-slate-200">
+          <svg class="w-4 h-4 text-slate-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+          </svg>
+          <span class="hidden sm:inline">Share / Copy</span>
+        </button>
+        <button id="openImportModalBtn" class="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm transition active:scale-95">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+          </svg>
+          <span>Paste / Edit List</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- STICKY ACTIVE STORE SWITCHER BAR (Visible only in Active Store View) -->
+    <div id="storeSwitcherBar" class="hidden border-t border-slate-200 bg-slate-50/95">
+      <div class="max-w-[1440px] mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button id="backToCompareBtn" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 transition active:scale-95 shadow-2xs">
+            ← Compare Stores
+          </button>
+          <button id="switchOtherStoreBtn" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition active:scale-95 border shadow-2xs">
+            Switch Store
+          </button>
+        </div>
+
+        <!-- Plan & Map vs In-Store Shop Mode Toggle -->
+        <div class="flex items-center bg-slate-200/70 p-0.5 rounded-xl border border-slate-200">
+          <button id="appModePlanBtn" class="px-3 py-1 rounded-lg text-xs font-bold transition bg-white text-slate-900 shadow-2xs">
+            🗺️ Plan &amp; Map
+          </button>
+          <button id="appModeShopBtn" class="px-3 py-1 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900">
+            🛒 Shop Mode
+          </button>
+        </div>
+      </div>
+
+      <!-- Mobile Tab Switcher (Visible in Plan & Map mode on < lg screens) -->
+      <div id="mobilePlanTabs" class="lg:hidden border-t border-slate-200/80 bg-white px-3 py-1.5 flex gap-2">
+        <button id="tabMapBtn" class="flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 bg-slate-900 text-white">
+          Floor Plan
+        </button>
+        <button id="tabChecklistBtn" class="flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 text-slate-600 hover:text-slate-900 bg-slate-100">
+          Checklist
+          <span id="mobileChecklistBadge" class="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] bg-costcoBlue text-white font-bold">0/15</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- STEP 1: COMPARE STORES DASHBOARD                                      -->
+  <!-- ===================================================================== -->
+  <main id="compareView" class="flex-1 max-w-6xl w-full mx-auto safe-main pt-5 sm:pt-7 space-y-6">
+    <!-- Hero Summary & Price Difference Pill -->
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div>
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-costcoBlue border border-blue-100 mb-2">
+          Step 1 of 2 &bull; Compare Before You Drive
+        </span>
+        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+          Weekly List Comparison
+        </h2>
+        <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+          Compare estimated totals and availability, then pick a warehouse for your fastest walk-in to walk-out route.
+        </p>
+      </div>
+      <div id="priceDiffBadge" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-bold self-start sm:self-auto shadow-2xs">
+        Calculating difference...
+      </div>
+    </div>
+
+    <!-- Side-by-Side Store Comparison Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+      <!-- Card A: Costco Southlake #669 -->
+      <div class="bg-white rounded-2xl border-2 border-costcoBlue/20 hover:border-costcoBlue/50 shadow-sm overflow-hidden flex flex-col transition">
+        <div class="bg-gradient-to-r from-costcoBlue to-costcoBlueDark px-5 py-4 text-white flex items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded bg-costcoRed text-white text-[10px] font-extrabold tracking-wider uppercase">Costco</span>
+              <span class="text-xs font-semibold text-blue-100">Warehouse #669</span>
+            </div>
+            <h3 class="text-lg sm:text-xl font-extrabold mt-1">Costco — Southlake</h3>
+            <p class="text-xs text-blue-100/90">2601 E State Hwy 114, Southlake, TX</p>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-[10px] uppercase tracking-wider text-blue-200 font-semibold">Est. Total</div>
+            <div id="compareCostcoTotal" class="text-2xl sm:text-3xl font-extrabold tracking-tight">$0.00</div>
+          </div>
+        </div>
+
+        <div class="p-5 flex-1 flex flex-col justify-between gap-4">
+          <div class="space-y-3">
+            <div class="flex items-center justify-between text-xs sm:text-sm pb-2.5 border-b border-slate-100">
+              <span class="text-slate-500 font-medium">Estimated Availability</span>
+              <span id="compareCostcoAvail" class="font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">15 / 15 items</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">🥩 Top Meat Quality</span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">🍷 Kirkland Wine</span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">🥯 Fresh Bakery</span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">⭐ Kirkland Signature</span>
+            </div>
+          </div>
+
+          <button id="shopCostcoBtn" class="w-full py-3 px-4 rounded-xl bg-costcoBlue hover:bg-costcoBlueDark text-white font-bold text-sm shadow-sm transition active:scale-[0.98] flex items-center justify-center gap-2">
+            <span>Shop Costco Southlake</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Card B: Sam's Club Keller -->
+      <div class="bg-white rounded-2xl border-2 border-samsTeal/20 hover:border-samsTeal/50 shadow-sm overflow-hidden flex flex-col transition">
+        <div class="bg-gradient-to-r from-samsBlue to-samsTeal px-5 py-4 text-white flex items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded bg-white/20 text-white text-[10px] font-extrabold tracking-wider uppercase backdrop-blur-xs">Sam's Club</span>
+              <span class="text-xs font-semibold text-teal-100">Keller Club</span>
+            </div>
+            <h3 class="text-lg sm:text-xl font-extrabold mt-1">Sam's Club — Keller</h3>
+            <p class="text-xs text-teal-50/90">201 Golden Triangle Blvd, Keller, TX</p>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-[10px] uppercase tracking-wider text-teal-100 font-semibold">Est. Total</div>
+            <div id="compareSamsTotal" class="text-2xl sm:text-3xl font-extrabold tracking-tight">$0.00</div>
+          </div>
+        </div>
+
+        <div class="p-5 flex-1 flex flex-col justify-between gap-4">
+          <div class="space-y-3">
+            <div class="flex items-center justify-between text-xs sm:text-sm pb-2.5 border-b border-slate-100">
+              <span class="text-slate-500 font-medium">Estimated Availability</span>
+              <span id="compareSamsAvail" class="font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">15 / 15 items</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">📱 Scan &amp; Go</span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">🚗 Curbside Pickup</span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">🍿 Kid Snacks</span>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">🏷️ Member's Mark</span>
+            </div>
+          </div>
+
+          <button id="shopSamsBtn" class="w-full py-3 px-4 rounded-xl bg-samsBlue hover:bg-samsDark text-white font-bold text-sm shadow-sm transition active:scale-[0.98] flex items-center justify-center gap-2">
+            <span>Shop Sam's Club Keller</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Responsive Item-by-Item Price & Availability Comparison Table -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm sm:text-base font-bold text-slate-900">Item-by-Item Price &amp; Availability</h3>
+          <p class="text-xs text-slate-500">Tap any price to edit &amp; save your actual local price (<span class="inline-block w-2 h-2 rounded-full bg-emerald-500 align-middle"></span> = saved override).</p>
+        </div>
+        <button id="compareRestoreSampleBtn" class="text-xs font-semibold text-costcoBlue hover:underline">
+          Restore 15-Item Sample
+        </button>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 font-bold">
+              <th class="py-2.5 px-3 sm:px-4">Item &amp; Notes</th>
+              <th class="py-2.5 px-3 sm:px-4 text-right text-costcoBlue">Costco Southlake</th>
+              <th class="py-2.5 px-3 sm:px-4 text-right text-samsBlue">Sam's Club Keller</th>
+            </tr>
+          </thead>
+          <tbody id="compareTableBody" class="divide-y divide-slate-100 text-xs sm:text-sm"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- STEP 2: ACTIVE STORE MAP & OPTIMIZED CHECKLIST VIEW                   -->
+  <!-- ===================================================================== -->
+  <div id="storeView" class="hidden flex-1 flex flex-col">
+
+    <!-- STICKY IN-STORE SHOP MODE HUD (Visible only in Shop Mode) -->
+    <div id="shopModeHud" class="hidden sticky z-30 bg-slate-900 text-white border-b border-slate-800 shadow-md">
+      <div class="max-w-3xl mx-auto px-4 py-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-[11px] font-bold border border-emerald-500/30">
+              🛒 SHOP MODE
+            </span>
+            <span id="hudProgressText" class="text-xs sm:text-sm font-bold">0 / 15 items</span>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="text-right">
+              <span class="text-[10px] uppercase tracking-wider text-slate-400 block leading-none">In-Cart / Est.</span>
+              <span class="text-xs sm:text-sm font-extrabold text-emerald-400" id="hudInCartTotal">$0.00</span>
+              <span class="text-xs text-slate-400"> / </span>
+              <span class="text-xs sm:text-sm font-bold text-white" id="hudEstTotal">$0.00</span>
+            </div>
+            <button id="toggleMiniMapBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-sky-300 transition flex items-center gap-1">
+              <span>🗺️</span>
+              <span id="toggleMiniMapLabel">Show Map</span>
+            </button>
+          </div>
+        </div>
+        <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden mb-2">
+          <div id="hudProgressBar" class="bg-emerald-500 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+          <div id="hudNextStopBanner" class="truncate font-medium">
+            Next Stop: <span class="text-white font-bold">—</span>
+          </div>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer shrink-0 select-none">
+            <input id="hideCompletedCheckbox" type="checkbox" class="rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500" />
+            <span class="text-slate-300 font-medium">Hide Done</span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Store Workspace -->
+    <main id="mainWorkspace" class="flex-1 max-w-[1440px] w-full mx-auto safe-main pt-4 sm:pt-5">
+      <div id="workspaceGrid" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+        <!-- LEFT COLUMN: Architectural Store Floor Plan -->
+        <section id="mapSection" class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-5">
+          <!-- Map Toolbar -->
+          <div id="mapToolbar" class="flex flex-col gap-3 mb-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 id="mapTitle" class="text-sm sm:text-base font-bold text-slate-900">Warehouse Floor Plan</h2>
+                <span id="routeStatsPill" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  0 stops &bull; ~0 ft
+                </span>
+              </div>
+
+              <!-- Pin Visibility Toggle -->
+              <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                <button id="pinsAllBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-white text-slate-900 shadow-2xs">
+                  All 18 Pins
+                </button>
+                <button id="pinsActiveBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition text-slate-600 hover:text-slate-900">
+                  Active Only
+                </button>
+              </div>
+            </div>
+
+            <!-- Route Mode Controls: DEFAULT Fastest Path + Optional Cart Physics Toggle with Info Tag -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="routeModeActivePill" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white">
+                  ⚡ Fastest Path
+                </span>
+                <label class="inline-flex items-center gap-2 cursor-pointer select-none px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-slate-300 transition">
+                  <input id="cartPhysicsToggle" type="checkbox" class="sr-only peer" />
+                  <div class="w-8 h-4.5 bg-slate-200 peer-checked:bg-costcoBlue rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:after:translate-x-3.5"></div>
+                  <span class="text-xs font-bold text-slate-800">🛒 Cart Physics</span>
+                </label>
+                <button id="cartPhysicsInfoBtn" type="button" title="Loads heavy/bulky items first for a stable cart base and saves cold/refrigerated items for the final stretch (may add slight backtracking)." class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-100 text-costcoBlue text-[11px] font-extrabold hover:bg-blue-200 transition">
+                  i
+                </button>
+              </div>
+              <p id="cartPhysicsTooltipText" class="text-[11px] text-slate-500 leading-snug">
+                Default: pure shortest physical loop with zero backtracking.
+              </p>
+            </div>
+
+            <p id="mapHelperText" class="text-xs text-slate-500 flex items-center gap-1.5">
+              <span class="inline-block w-2 h-2 rounded-full bg-costcoBlue shrink-0"></span>
+              <span>Tap any zone pin to select it, then drag it or tap anywhere on the map to move.</span>
+            </p>
+          </div>
+
+          <!-- Architectural Floor Plan Viewport (16:11 Aspect Ratio) -->
+          <div id="mapCanvas" class="relative w-full aspect-[16/11] min-h-[310px] sm:min-h-[430px] bg-[#f8fafc] rounded-2xl border-2 border-slate-300 overflow-hidden select-none shadow-inner">
+            <!-- LAYER 1: Store-Specific Architectural Blueprint SVG -->
+            <div id="floorplanSvgHost" class="absolute inset-0 w-full h-full pointer-events-none z-0"></div>
+
+            <!-- LAYER 2: Dynamic Optimal Route SVG Overlay -->
+            <svg id="routeOverlaySvg" viewBox="0 0 1000 688" preserveAspectRatio="none" class="absolute inset-0 w-full h-full pointer-events-none z-10">
+              <defs>
+                <marker id="routeArrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#005DAA" />
+                </marker>
+              </defs>
+              <g id="routeLinesGroup"></g>
+            </svg>
+
+            <!-- LAYER 3: Draggable Zone Pins Container -->
+            <div id="pinsLayer" class="absolute inset-0 z-20"></div>
+          </div>
+
+          <!-- Map Legend & Utility Footer -->
+          <div id="mapFooter" class="mt-3.5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-3 h-3 rounded-md bg-sky-100 border border-sky-400 inline-block"></span> Cold / Frozen
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-3 h-3 rounded-md bg-white border border-slate-400 inline-block"></span> Ambient
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-4 h-4 rounded-full bg-costcoRed text-white text-[9px] font-bold inline-flex items-center justify-center">1</span> Next Stop
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-4 h-4 rounded-full bg-emerald-600 text-white text-[9px] font-bold inline-flex items-center justify-center">✓</span> Done
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button id="copyLayoutBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition active:scale-95">
+                Copy Layout JSON
+              </button>
+              <button id="resetMapBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-costcoRed bg-slate-100 hover:bg-red-50 transition active:scale-95">
+                Reset Map
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT COLUMN: Budget Bar + Route-Ordered Shopping Checklist -->
+        <section id="checklistSection" class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-5 hidden lg:block">
+          <!-- Prominent Checkout Budget Bar -->
+          <div id="budgetBar" class="mb-4 p-3 rounded-xl bg-gradient-to-r from-slate-900 to-slate-800 text-white shadow-sm">
+            <div class="grid grid-cols-3 divide-x divide-slate-700 text-center">
+              <div class="px-1">
+                <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Est. Checkout</div>
+                <div id="budgetEstTotal" class="text-base sm:text-lg font-extrabold text-white mt-0.5">$0.00</div>
+              </div>
+              <div class="px-1">
+                <div class="text-[10px] uppercase tracking-wider text-emerald-400 font-semibold">In-Cart</div>
+                <div id="budgetInCart" class="text-base sm:text-lg font-extrabold text-emerald-400 mt-0.5">$0.00</div>
+              </div>
+              <div class="px-1">
+                <div class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold">Remaining</div>
+                <div id="budgetRemaining" class="text-base sm:text-lg font-extrabold text-sky-300 mt-0.5">$0.00</div>
+              </div>
+            </div>
+            <div class="mt-2 pt-2 border-t border-slate-700/80 flex items-center justify-between text-[10px] text-slate-400">
+              <span>Tap any price pill to edit &amp; save for this store</span>
+              <span class="inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span> Saved</span>
+            </div>
+          </div>
+
+          <!-- Checklist Header & Progress -->
+          <div id="planChecklistHeader">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <div>
+                <h2 class="text-sm sm:text-base font-bold text-slate-900">Route-Ordered Checklist</h2>
+                <p id="checklistOrderSubtitle" class="text-xs text-slate-500">Fastest walk-in to walk-out order</p>
+              </div>
+              <span id="progressPill" class="text-xs font-bold text-costcoBlue bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-100">
+                0 / 15
+              </span>
+            </div>
+            <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden mb-3.5">
+              <div id="progressBar" class="bg-costcoBlue h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- Unknown-Item Review Banner -->
+          <div id="needsReviewBanner" class="hidden mb-3.5 p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-base leading-none shrink-0">⚠️</span>
+              <div class="text-xs text-amber-900 leading-tight">
+                <span id="needsReviewCountText" class="font-bold">Needs Zone Review (1)</span>
+                <span class="block text-[11px] text-amber-800">Assign a zone once to teach the app permanently.</span>
+              </div>
+            </div>
+            <button id="scrollToReviewBtn" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold shrink-0 transition">
+              Review
+            </button>
+          </div>
+
+          <!-- Quick Add Single Item Bar -->
+          <form id="quickAddForm" class="flex gap-2 mb-4">
+            <input
+              id="quickAddInput"
+              type="text"
+              placeholder="Quick add (e.g., 2x Eggs, Bagels (plain))..."
+              class="flex-1 text-base sm:text-sm px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-costcoBlue/30 focus:border-costcoBlue bg-slate-50/70"
+            />
+            <button type="submit" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition active:scale-95 shrink-0">
+              + Add
+            </button>
+          </form>
+
+          <!-- Grouped Checklist Container -->
+          <div id="checklistContainer" class="space-y-3.5 max-h-[540px] overflow-y-auto pr-1"></div>
+
+          <!-- Checklist Footer -->
+          <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+            <button id="clearChecksBtn" class="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition">
+              Clear Checkmarks
+            </button>
+            <button id="restoreSampleBtn" class="text-xs font-semibold text-costcoBlue hover:text-costcoBlueDark px-2.5 py-1.5 rounded-lg hover:bg-blue-50 transition">
+              Restore Sample List
+            </button>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- PASTE / UPLOAD WEEKLY LIST MODAL                                      -->
+  <!-- ===================================================================== -->
+  <div id="importModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs safe-modal">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Paste or Upload Weekly List</h3>
+          <p class="text-xs text-slate-500">Extracts quantities (<code class="font-mono text-[11px] bg-slate-100 px-1 rounded">2x milk</code>, <code class="font-mono text-[11px] bg-slate-100 px-1 rounded">3 bags potatoes</code>) &amp; notes.</p>
+        </div>
+        <button id="closeImportModalBtn" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-3.5 overflow-y-auto">
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-dashed border-slate-300">
+          <span class="text-xs text-slate-600 font-medium">Upload a <code class="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">.txt</code> grocery list:</span>
+          <label class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer transition shadow-2xs">
+            Upload .txt
+            <input id="fileUploadInput" type="file" accept=".txt,text/plain" class="hidden" />
+          </label>
+        </div>
+
+        <textarea
+          id="importTextarea"
+          rows="7"
+          placeholder="Poppi drink&#10;2x Chocolate milk&#10;Wine&#10;Raspberries&#10;Bagels (not the pretzel ones kids voted)&#10;Whipped cream (for hot chocolate)..."
+          class="w-full text-base sm:text-sm p-3.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-costcoBlue/30 focus:border-costcoBlue bg-slate-50/70 font-sans"
+        ></textarea>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button id="appendImportBtn" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition active:scale-95">
+            Add to List
+          </button>
+          <button id="replaceImportBtn" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 shadow-sm transition active:scale-95">
+            Replace &amp; Compare
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed safe-toast left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-200 translate-y-2 max-w-[calc(100vw-2rem)]">
+    <div class="bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center justify-center gap-2 text-center">
+      <span id="toastMessage">Saved!</span>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. STORE METADATA, 18 ZONES & DUAL-STORE ARCHITECTURAL COORDINATES
+    // =========================================================================
+
+    const STORAGE_KEYS = {
+      STATE: 'club_optimizer_v1_state',
+      COORDS_COSTCO: 'club_optimizer_v1_coords_costco',
+      COORDS_SAMS: 'club_optimizer_v1_coords_sams',
+      ITEMS: 'club_optimizer_v1_items',
+      CUSTOM_DICT_COSTCO: 'club_optimizer_v1_dict_costco',
+      CUSTOM_DICT_SAMS: 'club_optimizer_v1_dict_sams',
+      PRICE_MEM_COSTCO: 'club_optimizer_v1_price_costco',
+      PRICE_MEM_SAMS: 'club_optimizer_v1_price_sams'
+    };
+
+    const STORES = {
+      costco: {
+        id: 'costco',
+        name: 'Costco Southlake (#669)',
+        shortName: 'Costco Southlake',
+        address: '2601 E State Hwy 114, Southlake, TX',
+        brandColor: '#005DAA',
+        anchors: { ENTRANCE: { x: 11.0, y: 92.5 }, CHECKOUT: { x: 45.6, y: 87.5 } }
+      },
+      sams: {
+        id: 'sams',
+        name: "Sam's Club Keller",
+        shortName: "Sam's Club Keller",
+        address: '201 Golden Triangle Blvd, Keller, TX',
+        brandColor: '#0067A0',
+        anchors: { ENTRANCE: { x: 87.5, y: 92.5 }, CHECKOUT: { x: 44.0, y: 87.5 } }
+      }
+    };
+
+    // Unified 18 structural warehouse zones
+    const ZONES = [
+      { id: 'seasonal_entrance', name: 'Seasonal & Home', short: 'Seasonal/Home', sub: 'Front Fence • Seasonal • Home', icon: '🏠', cold: false, physics: 'ambient' },
+      { id: 'electronics_tvs', name: 'Electronics & TVs', short: 'Electronics', sub: 'TVs • Tech • Appliances', icon: '📺', cold: false, physics: 'ambient' },
+      { id: 'clothing_books', name: 'Clothing & Books', short: 'Clothing/Books', sub: 'Apparel • Books • Center Tables', icon: '👕', cold: false, physics: 'ambient' },
+      { id: 'wine_beer', name: 'Wine & Beer', short: 'Wine & Beer', sub: 'Wine • Beer • Seltzers', icon: '🍷', cold: false, physics: 'heavy' },
+      { id: 'dry_produce', name: 'Dry Produce', short: 'Dry Produce', sub: 'Potatoes • Tomatoes • Fruit', icon: '🍅', cold: false, physics: 'heavy' },
+      { id: 'produce_cooler', name: 'Walk-in Produce Cooler', short: 'Produce Cooler', sub: 'Berries • Salads • Greens', icon: '🥗', cold: true, physics: 'cold' },
+      { id: 'bakery', name: 'Bakery', short: 'Bakery', sub: 'Bagels • Mini Cookies • Bread', icon: '🥯', cold: false, physics: 'fragile' },
+      { id: 'meat_seafood', name: 'Meat & Seafood', short: 'Meat & Seafood', sub: 'Ground Beef • Chicken • Fish', icon: '🥩', cold: true, physics: 'cold' },
+      { id: 'rotisserie_deli', name: 'Rotisserie & Deli', short: 'Rotisserie/Deli', sub: 'Rotisserie • Prepared Meals', icon: '🍗', cold: true, physics: 'cold' },
+      { id: 'open_fridge', name: 'Open Refrigerated Cases', short: 'Open Fridge', sub: 'Whipped Cream • Cookie Dough • Butter • Cheese', icon: '🧈', cold: true, physics: 'cold' },
+      { id: 'dairy_cooler', name: 'Walk-in Dairy Cooler', short: 'Dairy Cooler', sub: 'Milk • Choc Milk • Eggs • Heavy Cream', icon: '🥛', cold: true, physics: 'cold' },
+      { id: 'freezers', name: 'Freezer Aisles', short: 'Freezers', sub: 'Frozen • Ice Cream', icon: '🧊', cold: true, physics: 'cold' },
+      { id: 'snacks_candy', name: 'Snacks & Candy', short: 'Snacks/Candy', sub: 'Chips • Nuts • Bars • Cereal', icon: '🍿', cold: false, physics: 'ambient' },
+      { id: 'pantry_baking', name: 'Pantry & Baking', short: 'Pantry/Baking', sub: 'Coffee • Pasta • Oils • Sauces', icon: '🍝', cold: false, physics: 'heavy' },
+      { id: 'beverages_water', name: 'Beverages & Water', short: 'Bev & Water', sub: 'Poppi • Sodas • Water', icon: '🥤', cold: false, physics: 'heavy' },
+      { id: 'paper_cleaning', name: 'Paper Goods & Cleaning', short: 'Paper/Clean', sub: 'TP • Towels • Laundry', icon: '🧻', cold: false, physics: 'heavy' },
+      { id: 'pharmacy_health', name: 'Pharmacy & Health', short: 'Pharmacy/HBA', sub: 'OTC • Vitamins • Personal Care', icon: '💊', cold: false, physics: 'ambient' },
+      { id: 'tire_auto', name: 'Tire & Auto / Pets', short: 'Tire/Auto/Pets', sub: 'Tire Center • Auto • Pet Food', icon: '🛞', cold: false, physics: 'heavy' }
+    ];
+
+    const ZONE_MAP = Object.fromEntries(ZONES.map(z => [z.id, z]));
+
+    // Costco Southlake (#669) Default Coordinates (Mapped from walkthrough)
+    const DEFAULT_COORDS_COSTCO = {
+      seasonal_entrance: { x: 15, y: 74 },
+      electronics_tvs:   { x: 15, y: 53 },
+      clothing_books:    { x: 33, y: 54 },
+      wine_beer:         { x: 15, y: 31 },
+      dry_produce:       { x: 33, y: 31 },
+      produce_cooler:    { x: 14, y: 12 },
+      bakery:            { x: 35, y: 11 },
+      meat_seafood:      { x: 54, y: 11 },
+      rotisserie_deli:   { x: 71, y: 11 },
+      open_fridge:       { x: 61, y: 29 },
+      dairy_cooler:      { x: 88, y: 16 },
+      freezers:          { x: 80, y: 52 },
+      snacks_candy:      { x: 51, y: 60 },
+      pantry_baking:     { x: 66, y: 60 },
+      beverages_water:   { x: 92, y: 36 },
+      paper_cleaning:    { x: 92, y: 59 },
+      pharmacy_health:   { x: 33, y: 74 },
+      tire_auto:         { x: 85, y: 76 }
+    };
+
+    // Sam's Club Keller (201 Golden Triangle Blvd) Default Coordinates
+    const DEFAULT_COORDS_SAMS = {
+      electronics_tvs:   { x: 85, y: 72 },
+      seasonal_entrance: { x: 85, y: 52 },
+      clothing_books:    { x: 66, y: 58 },
+      wine_beer:         { x: 85, y: 31 },
+      dry_produce:       { x: 66, y: 31 },
+      produce_cooler:    { x: 86, y: 13 },
+      bakery:            { x: 65, y: 11 },
+      meat_seafood:      { x: 46, y: 11 },
+      rotisserie_deli:   { x: 29, y: 11 },
+      open_fridge:       { x: 39, y: 29 },
+      dairy_cooler:      { x: 13, y: 16 },
+      freezers:          { x: 22, y: 51 },
+      snacks_candy:      { x: 49, y: 58 },
+      pantry_baking:     { x: 35, y: 58 },
+      beverages_water:   { x: 10, y: 37 },
+      paper_cleaning:    { x: 10, y: 60 },
+      pharmacy_health:   { x: 66, y: 75 },
+      tire_auto:         { x: 14, y: 76 }
+    };
+
+    // =========================================================================
+    // 2. 60+ ITEM DUAL-STORE DICTIONARY & DAIRY ZONE LOGIC
+    // =========================================================================
+
+    const ITEM_DICTIONARY = [
+      { keys: ['poppi'], costco: 19.99, sams: 19.98, cTag: '15-pk • Typical', sTag: '15-pk • Scan & Go', zone: 'beverages_water' },
+      { keys: ['olipop'], costco: 18.99, sams: 18.48, cTag: '12-pk • Typical', sTag: '12-pk • Scan & Go', zone: 'beverages_water' },
+      { keys: ['wine', 'cabernet', 'pinot', 'chardonnay', 'prosecco'], costco: 15.00, sams: 13.00, cTag: 'Kirkland / Mid-Tier', sTag: "Member's Mark / Mid", zone: 'wine_beer' },
+      { keys: ['raspberr'], costco: 4.99, sams: 4.48, cTag: '12 oz Cooler', sTag: '12 oz Cooler', zone: 'produce_cooler' },
+      { keys: ['strawberr'], costco: 5.99, sams: 5.48, cTag: '2 lb Cooler', sTag: '2 lb Cooler', zone: 'produce_cooler' },
+      { keys: ['blueberr'], costco: 5.49, sams: 4.98, cTag: '18 oz Cooler', sTag: '18 oz Cooler', zone: 'produce_cooler' },
+      { keys: ['salad'], costco: 7.99, sams: 6.98, cTag: '2-pk Kit • Cooler', sTag: '2-pk Kit • Cooler', zone: 'produce_cooler' },
+      { keys: ['potato'], costco: 6.99, sams: 5.98, cTag: '10 lb Bag', sTag: '10 lb Bag', zone: 'dry_produce' },
+      { keys: ['tomato'], costco: 5.99, sams: 5.48, cTag: '2 lb Grape / Vine', sTag: '2 lb Grape / Vine', zone: 'dry_produce' },
+      { keys: ['bagel'], costco: 7.99, sams: 7.98, cTag: '2 Sleeves • Bakery', sTag: '2 Sleeves • Bakery', zone: 'bakery' },
+      // CRITICAL DAIRY LOGIC: Aerosol whipped cream -> Open Fridge; Heavy whipping cream -> Walk-in Dairy Cooler
+      { keys: ['heavy whipping cream', 'heavy cream'], costco: 8.79, sams: 8.48, cTag: '64 oz • Walk-in Dairy', sTag: '64 oz • Walk-in Dairy', zone: 'dairy_cooler' },
+      { keys: ['whipped cream', 'reddi wip', 'whip cream'], costco: 9.99, sams: 8.98, cTag: '3-pk Cans • Open Fridge', sTag: '3-pk Cans • Open Fridge', zone: 'open_fridge' },
+      { keys: ['butter'], costco: 13.99, sams: 13.48, cTag: 'Kirkland 4 lb • Open Fridge', sTag: "Member's Mark 4 lb", zone: 'open_fridge' },
+      { keys: ['chocolate milk'], costco: 6.49, sams: 5.98, cTag: '2-pk Half-Gal • Dairy', sTag: '1 Gal • Dairy Cooler', zone: 'dairy_cooler' },
+      { keys: ['milk', 'almond milk', 'oat milk', 'lactaid'], costco: 5.99, sams: 5.48, cTag: 'Walk-in Dairy', sTag: 'Walk-in Dairy', zone: 'dairy_cooler' },
+      { keys: ['egg'], costco: 7.49, sams: 6.98, cTag: '24-ct • Walk-in Dairy', sTag: '24-ct • Walk-in Dairy', zone: 'dairy_cooler' },
+      { keys: ['ground beef'], costco: 28.00, sams: 29.90, cTag: '88/12 ~5.3 lb', sTag: '88/12 ~5.3 lb', zone: 'meat_seafood' },
+      { keys: ['chicken breast', 'chicken'], costco: 17.94, sams: 17.28, cTag: 'Kirkland ~6 lb', sTag: "Member's Mark ~6 lb", zone: 'meat_seafood' },
+      { keys: ['rotisserie'], costco: 4.99, sams: 4.98, cTag: 'Kirkland $4.99', sTag: "Member's Mark $4.98", zone: 'rotisserie_deli' },
+      { keys: ['cookie dough'], costco: 11.99, sams: 11.48, cTag: '5 lb Tub • Open Fridge', sTag: '5 lb Tub • Open Fridge', zone: 'open_fridge' },
+      { keys: ['mini chocolate chip cookie', 'cookies we always love', 'mini cookie', 'cookie'], costco: 9.99, sams: 8.98, cTag: '60-ct Tub • Bakery', sTag: '60-ct Tub • Bakery', zone: 'bakery' },
+      { keys: ['toilet paper', 'tp', 'bath tissue'], costco: 19.99, sams: 19.98, cTag: 'Kirkland 30-Roll', sTag: "Member's Mark 45-Roll", zone: 'paper_cleaning' },
+      { keys: ['paper towel'], costco: 19.99, sams: 19.48, cTag: 'Kirkland 12-Roll', sTag: "Member's Mark 15-Roll", zone: 'paper_cleaning' },
+      { keys: ['coffee'], costco: 16.99, sams: 15.98, cTag: 'Kirkland / Whole Bean', sTag: "Member's Mark", zone: 'pantry_baking' },
+      { keys: ['olive oil'], costco: 21.99, sams: 19.98, cTag: 'Kirkland 2L', sTag: "Member's Mark 2L", zone: 'pantry_baking' },
+      { keys: ['cheese', 'cheddar', 'mozzarella', 'parmesan'], costco: 10.99, sams: 9.98, cTag: 'Open Fridge', sTag: 'Open Fridge', zone: 'open_fridge' },
+      { keys: ['yogurt'], costco: 11.49, sams: 10.48, cTag: 'Open Fridge', sTag: 'Open Fridge', zone: 'open_fridge' },
+      { keys: ['hummus', 'guacamole', 'salsa', 'dip', 'queso'], costco: 8.99, sams: 8.48, cTag: 'Open Fridge', sTag: 'Open Fridge', zone: 'open_fridge' },
+      { keys: ['bacon'], costco: 16.99, sams: 15.98, cTag: 'Kirkland 4 lb', sTag: "Member's Mark", zone: 'open_fridge' },
+      { keys: ['salmon'], costco: 29.99, sams: 27.98, cTag: 'Fresh Fillet', sTag: 'Fresh Fillet', zone: 'meat_seafood' },
+      { keys: ['steak', 'ribeye', 'brisket'], costco: 38.00, sams: 36.50, cTag: 'USDA Choice/Prime', sTag: 'USDA Choice', zone: 'meat_seafood' },
+      { keys: ['bread', 'croissant', 'muffin', 'danish'], costco: 6.99, sams: 6.48, cTag: 'Fresh Bakery', sTag: 'Fresh Bakery', zone: 'bakery' },
+      { keys: ['diaper'], costco: 44.99, sams: 39.98, cTag: 'Kirkland Box', sTag: "Member's Mark Box", zone: 'pharmacy_health' },
+      { keys: ['baby wipe'], costco: 21.99, sams: 19.98, cTag: 'Kirkland 900-ct', sTag: "Member's Mark", zone: 'pharmacy_health' },
+      { keys: ['laundry', 'detergent', 'tide'], costco: 21.99, sams: 20.98, cTag: 'Kirkland / Tide', sTag: "Member's Mark / Tide", zone: 'paper_cleaning' },
+      { keys: ['trash bag'], costco: 19.99, sams: 18.48, cTag: 'Kirkland 200-ct', sTag: "Member's Mark 200-ct", zone: 'paper_cleaning' },
+      { keys: ['sparkling water', 'la croix', 'topo chico', 'water'], costco: 10.99, sams: 9.98, cTag: 'Case Pack', sTag: 'Case Pack', zone: 'beverages_water' },
+      { keys: ['soda', 'coke', 'pepsi', 'sprite', 'dr pepper'], costco: 16.99, sams: 16.48, cTag: '35-pk Cans', sTag: '36-pk Cans', zone: 'beverages_water' },
+      { keys: ['beer', 'seltzer', 'white claw'], costco: 27.99, sams: 26.98, cTag: '24-pk Case', sTag: '24-pk Case', zone: 'wine_beer' },
+      { keys: ['avocado'], costco: 6.99, sams: 5.98, cTag: '5–6 ct Bag', sTag: '5–6 ct Bag', zone: 'dry_produce' },
+      { keys: ['banana'], costco: 1.99, sams: 1.78, cTag: '3 lb Bunch', sTag: '3 lb Bunch', zone: 'dry_produce' },
+      { keys: ['apple', 'orange', 'mandarin', 'onion', 'garlic'], costco: 7.99, sams: 7.48, cTag: 'Dry Produce', sTag: 'Dry Produce', zone: 'dry_produce' },
+      { keys: ['spinach', 'spring mix', 'lettuce', 'broccoli', 'carrot', 'grape'], costco: 5.49, sams: 4.98, cTag: 'Produce Cooler', sTag: 'Produce Cooler', zone: 'produce_cooler' },
+      { keys: ['ice cream', 'frozen', 'pizza', 'nugget', 'fries'], costco: 14.99, sams: 13.98, cTag: 'Freezer Aisles', sTag: 'Freezer Aisles', zone: 'freezers' },
+      { keys: ['chip', 'pretzel', 'popcorn', 'cracker', 'goldfish'], costco: 8.49, sams: 7.98, cTag: 'Warehouse Bag', sTag: 'Kid-Snack Variety', zone: 'snacks_candy' },
+      { keys: ['almond', 'cashew', 'pistachio', 'nut', 'trail mix'], costco: 15.99, sams: 14.98, cTag: 'Kirkland Tub', sTag: "Member's Mark Tub", zone: 'snacks_candy' },
+      { keys: ['granola', 'bar', 'cereal'], costco: 11.99, sams: 10.98, cTag: 'Multi-Pack', sTag: 'Multi-Pack', zone: 'snacks_candy' },
+      { keys: ['pasta', 'rice', 'flour', 'sugar', 'oatmeal'], costco: 10.49, sams: 9.48, cTag: 'Pantry Bulk', sTag: 'Pantry Bulk', zone: 'pantry_baking' },
+      { keys: ['peanut butter', 'honey', 'maple syrup', 'sauce', 'marinara'], costco: 11.99, sams: 10.98, cTag: '2-Pack', sTag: '2-Pack', zone: 'pantry_baking' },
+      { keys: ['dog food', 'cat food', 'litter'], costco: 34.99, sams: 32.98, cTag: 'Kirkland Bag', sTag: "Member's Mark Bag", zone: 'tire_auto' },
+      { keys: ['vitamin', 'advil', 'ibuprofen', 'allergy'], costco: 16.99, sams: 15.48, cTag: 'Kirkland OTC', sTag: "Member's Mark OTC", zone: 'pharmacy_health' },
+      { keys: ['shampoo', 'body wash', 'toothpaste', 'soap'], costco: 14.99, sams: 13.98, cTag: 'Multi-Pack', sTag: 'Multi-Pack', zone: 'pharmacy_health' },
+      { keys: ['cascade', 'dish soap', 'dawn', 'lysol', 'clorox', 'ziploc', 'foil'], costco: 15.99, sams: 14.98, cTag: 'Club Size', sTag: 'Club Size', zone: 'paper_cleaning' },
+      { keys: ['tv', 'cable', 'charger', 'airpods', 'laptop'], costco: 49.99, sams: 49.98, cTag: 'Electronics', sTag: 'Electronics', zone: 'electronics_tvs' },
+      { keys: ['shirt', 'pants', 'sock', 'book', 'jacket'], costco: 18.99, sams: 16.98, cTag: 'Center Tables', sTag: 'Center Tables', zone: 'clothing_books' },
+      { keys: ['seasonal', 'patio', 'toy', 'gift'], costco: 24.99, sams: 22.98, cTag: 'Seasonal', sTag: 'Seasonal', zone: 'seasonal_entrance' }
+    ];
+
+    // Preloaded 15-item sample list
+    const DEFAULT_RAW_LIST = [
+      'Poppi drink',
+      'Wine',
+      'Raspberries',
+      'Salad',
+      'Potatoes',
+      'Tomatoes',
+      'Bagels (not the pretzel ones kids voted)',
+      'Whipped cream (for hot chocolate)',
+      'Heavy Whipping cream',
+      'Butter',
+      'Chocolate milk',
+      'Ground beef',
+      'Chicken',
+      'Mini chocolate chip cookies (the small ones we always love)',
+      'Cookie dough'
+    ].join('\n');
+
+    // =========================================================================
+    // 3. STATE MANAGEMENT & LOCALSTORAGE PERSISTENCE
+    // =========================================================================
+
+    function loadJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return JSON.parse(JSON.stringify(fallback));
+        return JSON.parse(raw);
+      } catch (e) {
+        return JSON.parse(JSON.stringify(fallback));
+      }
+    }
+
+    const savedUi = loadJson(STORAGE_KEYS.STATE, {
+      view: 'compare',          // 'compare' | 'store'
+      activeStore: 'costco',    // 'costco' | 'sams'
+      cartPhysics: false,       // DEFAULT = false (Fastest Physical Path)
+      pinVisibility: 'all',     // 'all' | 'active'
+      appMode: 'plan'           // 'plan' | 'shop'
+    });
+
+    let state = {
+      view: savedUi.view || 'compare',
+      activeStore: savedUi.activeStore || 'costco',
+      cartPhysics: Boolean(savedUi.cartPhysics),
+      pinVisibility: savedUi.pinVisibility || 'all',
+      appMode: savedUi.appMode || 'plan',
+      shopMiniMapOpen: false,
+      hideCompleted: false,
+      selectedZoneId: null,
+      editingPriceTarget: null, // { itemId, storeId }
+      coords: {
+        costco: Object.assign({}, DEFAULT_COORDS_COSTCO, loadJson(STORAGE_KEYS.COORDS_COSTCO, DEFAULT_COORDS_COSTCO)),
+        sams: Object.assign({}, DEFAULT_COORDS_SAMS, loadJson(STORAGE_KEYS.COORDS_SAMS, DEFAULT_COORDS_SAMS))
+      },
+      customDict: {
+        costco: loadJson(STORAGE_KEYS.CUSTOM_DICT_COSTCO, {}),
+        sams: loadJson(STORAGE_KEYS.CUSTOM_DICT_SAMS, {})
+      },
+      priceMem: {
+        costco: loadJson(STORAGE_KEYS.PRICE_MEM_COSTCO, {}),
+        sams: loadJson(STORAGE_KEYS.PRICE_MEM_SAMS, {})
+      },
+      items: loadJson(STORAGE_KEYS.ITEMS, null)
+    };
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.STATE, JSON.stringify({
+          view: state.view,
+          activeStore: state.activeStore,
+          cartPhysics: state.cartPhysics,
+          pinVisibility: state.pinVisibility,
+          appMode: state.appMode
+        }));
+        localStorage.setItem(STORAGE_KEYS.COORDS_COSTCO, JSON.stringify(state.coords.costco));
+        localStorage.setItem(STORAGE_KEYS.COORDS_SAMS, JSON.stringify(state.coords.sams));
+        localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify(state.items));
+        localStorage.setItem(STORAGE_KEYS.CUSTOM_DICT_COSTCO, JSON.stringify(state.customDict.costco));
+        localStorage.setItem(STORAGE_KEYS.CUSTOM_DICT_SAMS, JSON.stringify(state.customDict.sams));
+        localStorage.setItem(STORAGE_KEYS.PRICE_MEM_COSTCO, JSON.stringify(state.priceMem.costco));
+        localStorage.setItem(STORAGE_KEYS.PRICE_MEM_SAMS, JSON.stringify(state.priceMem.sams));
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 4. SMART RAW-LIST PARSER & DUAL-STORE PRICE/ZONE RESOLVER
+    // =========================================================================
+
+    function normalizeKey(str) {
+      return String(str || '')
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, '')
+        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function cleanCommonTypos(str) {
+      return str
+        .replace(/\bchoc\b/gi, 'Chocolate')
+        .replace(/\bwhip\s+cream\b/gi, 'Whipped cream')
+        .replace(/\bchkn\b/gi, 'Chicken')
+        .replace(/\bpotatos\b/gi, 'Potatoes')
+        .replace(/\btomatos\b/gi, 'Tomatoes')
+        .replace(/\braspberies\b/gi, 'Raspberries');
+    }
+
+    function lookupDictionary(itemName) {
+      const norm = normalizeKey(itemName);
+      for (const entry of ITEM_DICTIONARY) {
+        for (const k of entry.keys) {
+          if (norm.includes(k)) {
+            return { matched: true, entry };
+          }
+        }
+      }
+      return { matched: false, entry: null };
+    }
+
+    function parseRawLine(rawLine) {
+      let line = String(rawLine || '')
+        .replace(/^\s*([-*•☐☑✓✔]|\[\s*[xX]?\s*\]|\d+[.)\]])\s*/, '')
+        .trim();
+      if (!line) return null;
+
+      let qty = 1;
+      let note = '';
+
+      // Trailing quantity: "wine (2)" or "poppi (3x)"
+      const trailingQty = line.match(/\(\s*(\d+)\s*x?\s*\)\s*$/i);
+      if (trailingQty) {
+        qty = Math.max(1, parseInt(trailingQty[1], 10));
+        line = line.slice(0, trailingQty.index).trim();
+      }
+
+      // Leading quantity: "2x chocolate milk", "3 bags potatoes", "2 milk"
+      const leadingQty = line.match(/^(\d+)\s*(?:x\b|(?:bags?|packs?|boxes?|cans?|bottles?|cartons?|tubs?)\s+|\s+)(.+)$/i);
+      if (leadingQty) {
+        const parsedQty = parseInt(leadingQty[1], 10);
+        if (parsedQty > 0 && parsedQty <= 99) {
+          qty = parsedQty;
+          line = leadingQty[2].trim();
+        }
+      }
+
+      // Parenthetical note (handles missing closing paren too)
+      const parenMatch = line.match(/\(([^)]*)\)?/);
+      if (parenMatch) {
+        note = parenMatch[1].trim();
+        line = (line.slice(0, parenMatch.index) + ' ' + line.slice(parenMatch.index + parenMatch[0].length)).replace(/\s+/g, ' ').trim();
+      }
+
+      // Dash/colon note if no parens
+      if (!note) {
+        const dashMatch = line.match(/^(.+?)\s+[-–—:]\s+(.+)$/);
+        if (dashMatch) {
+          line = dashMatch[1].trim();
+          note = dashMatch[2].trim();
+        }
+      }
+
+      line = cleanCommonTypos(line);
+      if (!line) return null;
+
+      const norm = normalizeKey(line);
+      const { matched, entry } = lookupDictionary(line);
+
+      const costcoZone = state.customDict.costco[norm] || (entry ? entry.zone : 'pantry_baking');
+      const samsZone = state.customDict.sams[norm] || (entry ? entry.zone : 'pantry_baking');
+
+      const costcoPrice = state.priceMem.costco[norm] !== undefined
+        ? Number(state.priceMem.costco[norm])
+        : (entry ? entry.costco : 12.99);
+      const samsPrice = state.priceMem.sams[norm] !== undefined
+        ? Number(state.priceMem.sams[norm])
+        : (entry ? entry.sams : 12.48);
+
+      return {
+        id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        name: line,
+        note,
+        qty,
+        checked: false,
+        needsReview: !matched && !state.customDict.costco[norm] && !state.customDict.sams[norm],
+        zones: { costco: costcoZone, sams: samsZone },
+        prices: { costco: costcoPrice, sams: samsPrice },
+        tags: {
+          costco: entry ? entry.cTag : 'Est. Warehouse Pack',
+          sams: entry ? entry.sTag : 'Est. Club Pack'
+        }
+      };
+    }
+
+    function parseRawListText(text) {
+      const rawLines = String(text || '').split(/\r?\n/).flatMap(line => {
+        if (!line.includes('(') && line.includes(',')) return line.split(',');
+        return [line];
+      });
+      return rawLines.map(parseRawLine).filter(Boolean);
+    }
+
+    // Initialize default 15-item list if first visit
+    if (!state.items || !Array.isArray(state.items) || state.items.length === 0) {
+      state.items = parseRawListText(DEFAULT_RAW_LIST);
+      saveState();
+    }
+
+    function formatMoney(num) {
+      return '$' + (Number(num) || 0).toFixed(2);
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // 5. ROUTE OPTIMIZER: DEFAULT FASTEST PATH + OPTIONAL CART PHYSICS
+    // =========================================================================
+
+    function dist(a, b) {
+      const dx = (a.x - b.x) * 1.45;
+      const dy = (a.y - b.y);
+      return Math.hypot(dx, dy);
+    }
+
+    function solveLeg(nodes, startPt, endPt) {
+      if (nodes.length <= 1) return [...nodes];
+
+      const remaining = [...nodes];
+      const path = [];
+      let curr = startPt;
+
+      while (remaining.length > 0) {
+        let bestIdx = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < remaining.length; i++) {
+          const d = dist(curr, remaining[i]);
+          if (d < bestD) { bestD = d; bestIdx = i; }
+        }
+        const next = remaining.splice(bestIdx, 1)[0];
+        path.push(next);
+        curr = next;
+      }
+
+      // 2-opt local optimization for zero backtracking
+      let improved = true;
+      let iter = 0;
+      while (improved && iter < 60) {
+        improved = false;
+        iter++;
+        for (let i = 0; i < path.length - 1; i++) {
+          for (let j = i + 1; j < path.length; j++) {
+            const prevPt = i === 0 ? startPt : path[i - 1];
+            const nextPt = j === path.length - 1 ? endPt : path[j + 1];
+            const currCost = dist(prevPt, path[i]) + dist(path[j], nextPt);
+            const swapCost = dist(prevPt, path[j]) + dist(path[i], nextPt);
+            if (swapCost + 0.01 < currCost) {
+              const rev = path.slice(i, j + 1).reverse();
+              path.splice(i, j - i + 1, ...rev);
+              improved = true;
+            }
+          }
+        }
+      }
+      return path;
+    }
+
+    function centroidOf(nodes, fallback) {
+      if (!nodes.length) return fallback;
+      return {
+        x: nodes.reduce((s, n) => s + n.x, 0) / nodes.length,
+        y: nodes.reduce((s, n) => s + n.y, 0) / nodes.length
+      };
+    }
+
+    function computeRoute(storeId) {
+      const store = STORES[storeId];
+      const coords = state.coords[storeId];
+      const uncheckedZoneIds = new Set(
+        state.items.filter(i => !i.checked).map(i => i.zones[storeId])
+      );
+
+      const activeNodes = [];
+      uncheckedZoneIds.forEach(zoneId => {
+        const pos = coords[zoneId];
+        const zone = ZONE_MAP[zoneId];
+        if (pos && zone) {
+          activeNodes.push({ zoneId, x: pos.x, y: pos.y, cold: zone.cold, physics: zone.physics });
+        }
+      });
+
+      if (activeNodes.length === 0) return { stops: [], totalFeet: 0 };
+
+      let ordered = [];
+
+      if (!state.cartPhysics) {
+        // DEFAULT: Pure Fastest Physical Path (Entrance -> Active Zones -> Checkout)
+        ordered = solveLeg(activeNodes, store.anchors.ENTRANCE, store.anchors.CHECKOUT);
+      } else {
+        // OPTIONAL: Cart Physics (Heavy Base -> Ambient -> Fragile/Bakery -> Cold Chain -> Checkout)
+        const heavy = activeNodes.filter(n => n.physics === 'heavy');
+        const ambient = activeNodes.filter(n => n.physics === 'ambient');
+        const fragile = activeNodes.filter(n => n.physics === 'fragile');
+        const cold = activeNodes.filter(n => n.physics === 'cold');
+
+        const buckets = [heavy, ambient, fragile, cold].filter(b => b.length > 0);
+        let currStart = store.anchors.ENTRANCE;
+
+        for (let i = 0; i < buckets.length; i++) {
+          const nextTarget = i < buckets.length - 1
+            ? centroidOf(buckets[i + 1], store.anchors.CHECKOUT)
+            : store.anchors.CHECKOUT;
+          const leg = solveLeg(buckets[i], currStart, nextTarget);
+          ordered.push(...leg);
+          currStart = leg[leg.length - 1];
+        }
+      }
+
+      let totalUnits = 0;
+      let prev = store.anchors.ENTRANCE;
+      ordered.forEach(n => { totalUnits += dist(prev, n); prev = n; });
+      totalUnits += dist(prev, store.anchors.CHECKOUT);
+      const totalFeet = Math.round(totalUnits * 3.1);
+
+      return { stops: ordered, totalFeet };
+    }
+
+    // =========================================================================
+    // 6. ARCHITECTURAL SVG FLOOR PLANS (COSTCO SOUTHLAKE & SAM'S CLUB KELLER)
+    // =========================================================================
+
+    function getCostcoSvg() {
+      return `
+        <svg viewBox="0 0 1000 688" preserveAspectRatio="none" class="w-full h-full">
+          <defs>
+            <pattern id="concreteGridC" width="40" height="40" patternUnits="userSpaceOnUse">
+              <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#e2e8f0" stroke-width="0.8" />
+            </pattern>
+            <pattern id="coolerHatchC" width="10" height="10" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+              <line x1="0" y1="0" x2="0" y2="10" stroke="#bae6fd" stroke-width="1.5" />
+            </pattern>
+          </defs>
+          <rect x="0" y="0" width="1000" height="688" fill="#f8fafc" />
+          <rect x="24" y="20" width="952" height="648" fill="url(#concreteGridC)" />
+          <rect x="24" y="20" width="952" height="648" rx="6" fill="none" stroke="#334155" stroke-width="5" />
+          <rect x="92" y="96" width="816" height="466" rx="14" fill="none" stroke="#eff6ff" stroke-width="44" />
+
+          <!-- NORTH BACK WALL -->
+          <rect x="30" y="26" width="218" height="66" rx="4" fill="url(#coolerHatchC)" stroke="#0284C7" stroke-width="1.8" stroke-dasharray="5 3" />
+          <text x="139" y="52" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0369a1">PRODUCE COOLER</text>
+          <text x="139" y="66" text-anchor="middle" font-size="7.5" font-weight="600" fill="#0284c7">Berries • Salads • Walk-in</text>
+
+          <rect x="258" y="26" width="176" height="58" rx="4" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5" />
+          <text x="346" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400e">BAKERY</text>
+          <text x="346" y="64" text-anchor="middle" font-size="7.5" font-weight="600" fill="#b45309">Bagels • Mini Cookies</text>
+
+          <rect x="444" y="26" width="184" height="58" rx="4" fill="#fef2f2" stroke="#ef4444" stroke-width="1.5" />
+          <text x="536" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#991b1b">MEAT &amp; SEAFOOD</text>
+          <text x="536" y="64" text-anchor="middle" font-size="7.5" font-weight="600" fill="#b91c1c">Ground Beef • Chicken</text>
+
+          <rect x="638" y="26" width="150" height="58" rx="4" fill="#fff7ed" stroke="#f97316" stroke-width="1.5" />
+          <text x="713" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#9a3412">ROTISSERIE &amp; DELI</text>
+          <text x="713" y="64" text-anchor="middle" font-size="7.5" font-weight="600" fill="#c2410c">Prepared Meals</text>
+
+          <rect x="798" y="26" width="172" height="122" rx="4" fill="url(#coolerHatchC)" stroke="#0284C7" stroke-width="1.8" stroke-dasharray="5 3" />
+          <text x="884" y="76" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0369a1">DAIRY COOLER</text>
+          <text x="884" y="91" text-anchor="middle" font-size="7.5" font-weight="600" fill="#0284c7">Milk • Eggs • Heavy Cream</text>
+
+          <!-- WEST SIDE -->
+          <rect x="76" y="128" width="146" height="156" rx="6" fill="#faf5ff" stroke="#c084fc" stroke-width="1.3" />
+          <text x="149" y="146" text-anchor="middle" font-size="9" font-weight="800" fill="#6b21a8">WINE &amp; BEER</text>
+          <text x="149" y="158" text-anchor="middle" font-size="7.5" font-weight="600" fill="#7e22ce">Aisles 401–403</text>
+
+          <rect x="76" y="302" width="146" height="122" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" />
+          <text x="149" y="320" text-anchor="middle" font-size="8.8" font-weight="800" fill="#1e293b">ELECTRONICS &amp; TVs</text>
+
+          <rect x="76" y="442" width="146" height="108" rx="6" fill="#fefce8" stroke="#eab308" stroke-width="1.3" />
+          <text x="149" y="472" text-anchor="middle" font-size="9" font-weight="800" fill="#854d0e">SEASONAL &amp; HOME</text>
+
+          <rect x="26" y="432" width="40" height="142" rx="3" fill="#e2e8f0" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 2" />
+          <text x="46" y="503" text-anchor="middle" font-size="8.5" font-weight="800" fill="#334155" transform="rotate(-90 46 503)">TIRE CENTER</text>
+
+          <!-- NORTH-CENTER -->
+          <rect x="242" y="124" width="176" height="158" rx="6" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.4" />
+          <text x="330" y="142" text-anchor="middle" font-size="9" font-weight="800" fill="#166534">DRY PRODUCE</text>
+          <text x="330" y="154" text-anchor="middle" font-size="7.3" font-weight="600" fill="#15803d">Potatoes • Tomatoes</text>
+
+          <rect x="444" y="124" width="332" height="134" rx="6" fill="#e0f2fe" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="4 2" />
+          <text x="610" y="142" text-anchor="middle" font-size="9" font-weight="800" fill="#0369a1">OPEN REFRIGERATED CASES</text>
+          <text x="610" y="154" text-anchor="middle" font-size="7.5" font-weight="600" fill="#0284c7">Whipped Cream • Cookie Dough • Butter • Cheese</text>
+
+          <!-- CENTER -->
+          <rect x="242" y="302" width="176" height="128" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" />
+          <text x="330" y="320" text-anchor="middle" font-size="8.8" font-weight="800" fill="#334155">CLOTHING &amp; BOOKS</text>
+
+          <rect x="242" y="446" width="176" height="104" rx="6" fill="#f0fdfa" stroke="#14b8a6" stroke-width="1.4" />
+          <text x="330" y="472" text-anchor="middle" font-size="8.5" font-weight="800" fill="#115e59">PHARMACY &amp; HEALTH</text>
+
+          <rect x="438" y="282" width="146" height="268" rx="6" fill="#fef2f2" stroke="#f87171" stroke-width="1.1" />
+          <text x="511" y="300" text-anchor="middle" font-size="8.5" font-weight="800" fill="#991b1b">SNACKS &amp; CANDY</text>
+
+          <rect x="596" y="282" width="132" height="268" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.1" />
+          <text x="662" y="300" text-anchor="middle" font-size="8.5" font-weight="800" fill="#92400e">PANTRY &amp; BAKING</text>
+
+          <!-- EAST SIDE -->
+          <rect x="742" y="264" width="120" height="196" rx="6" fill="#e0f2fe" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="4 2" />
+          <text x="802" y="282" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0369a1">FREEZER AISLES</text>
+
+          <rect x="874" y="162" width="96" height="162" rx="5" fill="#ecfeff" stroke="#06b6d4" stroke-width="1.4" />
+          <text x="922" y="238" text-anchor="middle" font-size="8.5" font-weight="800" fill="#155e75">BEVERAGES</text>
+          <text x="922" y="252" text-anchor="middle" font-size="7" font-weight="600" fill="#0e7490">Poppi • Sodas</text>
+
+          <rect x="874" y="336" width="96" height="142" rx="5" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" />
+          <text x="922" y="400" text-anchor="middle" font-size="8.2" font-weight="800" fill="#334155">PAPER GOODS</text>
+          <text x="922" y="414" text-anchor="middle" font-size="7" font-weight="600" fill="#475569">TP • Towels</text>
+
+          <rect x="742" y="476" width="228" height="74" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.3" />
+          <text x="856" y="512" text-anchor="middle" font-size="8.5" font-weight="800" fill="#334155">AUTO • PETS • SUNDRIES</text>
+
+          <!-- SOUTH FRONT END -->
+          <rect x="44" y="638" width="132" height="32" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="2" />
+          <text x="110" y="658" text-anchor="middle" font-size="11" font-weight="800" fill="#065f46">ENTRANCE</text>
+          <line x1="192" y1="572" x2="192" y2="666" stroke="#64748b" stroke-width="2.5" stroke-dasharray="5 3" />
+
+          <rect x="206" y="580" width="104" height="50" rx="5" fill="#fff1f2" stroke="#fb7185" stroke-width="1.6" />
+          <text x="258" y="608" text-anchor="middle" font-size="8.5" font-weight="800" fill="#be123c">SELF-CHECKOUT</text>
+
+          <rect x="322" y="578" width="268" height="52" rx="6" fill="#fef2f2" stroke="#E31837" stroke-width="1.8" />
+          <rect x="386" y="595" width="140" height="18" rx="4" fill="#E31837" />
+          <text x="456" y="608" text-anchor="middle" font-size="10" font-weight="800" fill="#ffffff">CHECKOUT LANES</text>
+
+          <rect x="602" y="616" width="84" height="44" rx="4" fill="#fff7ed" stroke="#fb923c" stroke-width="1.4" />
+          <text x="644" y="642" text-anchor="middle" font-size="8" font-weight="800" fill="#c2410c">FOOD COURT</text>
+
+          <rect x="694" y="616" width="88" height="44" rx="4" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" />
+          <text x="738" y="642" text-anchor="middle" font-size="7.5" font-weight="800" fill="#334155">MEMBERSHIP</text>
+
+          <rect x="790" y="616" width="76" height="44" rx="4" fill="#f0fdfa" stroke="#14b8a6" stroke-width="1.4" />
+          <text x="828" y="642" text-anchor="middle" font-size="7.5" font-weight="800" fill="#115e59">OPTICAL</text>
+
+          <rect x="876" y="640" width="88" height="28" rx="4" fill="#fee2e2" stroke="#E31837" stroke-width="1.8" />
+          <text x="920" y="658" text-anchor="middle" font-size="10" font-weight="800" fill="#b91c1c">EXIT →</text>
+        </svg>
+      `;
+    }
+
+    function getSamsSvg() {
+      return `
+        <svg viewBox="0 0 1000 688" preserveAspectRatio="none" class="w-full h-full">
+          <defs>
+            <pattern id="concreteGridS" width="40" height="40" patternUnits="userSpaceOnUse">
+              <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#e2e8f0" stroke-width="0.8" />
+            </pattern>
+            <pattern id="coolerHatchS" width="10" height="10" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+              <line x1="0" y1="0" x2="0" y2="10" stroke="#99f6e4" stroke-width="1.5" />
+            </pattern>
+          </defs>
+          <rect x="0" y="0" width="1000" height="688" fill="#f8fafc" />
+          <rect x="24" y="20" width="952" height="648" fill="url(#concreteGridS)" />
+          <rect x="24" y="20" width="952" height="648" rx="6" fill="none" stroke="#0f172a" stroke-width="5" />
+          <rect x="92" y="96" width="816" height="466" rx="14" fill="none" stroke="#f0fdfa" stroke-width="44" />
+
+          <!-- NORTH BACK WALL (Sam's Club Keller Orientation) -->
+          <rect x="30" y="26" width="176" height="122" rx="4" fill="url(#coolerHatchS)" stroke="#00857C" stroke-width="1.8" stroke-dasharray="5 3" />
+          <text x="118" y="76" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0f766e">DAIRY COOLER</text>
+          <text x="118" y="91" text-anchor="middle" font-size="7.5" font-weight="600" fill="#00857C">Milk • Eggs • Heavy Cream</text>
+
+          <rect x="216" y="26" width="150" height="58" rx="4" fill="#fff7ed" stroke="#f97316" stroke-width="1.5" />
+          <text x="291" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#9a3412">ROTISSERIE &amp; DELI</text>
+          <text x="291" y="64" text-anchor="middle" font-size="7.5" font-weight="600" fill="#c2410c">Member's Mark Meals</text>
+
+          <rect x="376" y="26" width="184" height="58" rx="4" fill="#fef2f2" stroke="#ef4444" stroke-width="1.5" />
+          <text x="468" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#991b1b">MEAT &amp; SEAFOOD</text>
+          <text x="468" y="64" text-anchor="middle" font-size="7.5" font-weight="600" fill="#b91c1c">Ground Beef • Chicken</text>
+
+          <rect x="570" y="26" width="176" height="58" rx="4" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5" />
+          <text x="658" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400e">BAKERY</text>
+          <text x="658" y="64" text-anchor="middle" font-size="7.5" font-weight="600" fill="#b45309">Bagels • Mini Cookies</text>
+
+          <rect x="756" y="26" width="214" height="66" rx="4" fill="url(#coolerHatchS)" stroke="#00857C" stroke-width="1.8" stroke-dasharray="5 3" />
+          <text x="863" y="52" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0f766e">PRODUCE COOLER</text>
+          <text x="863" y="66" text-anchor="middle" font-size="7.5" font-weight="600" fill="#00857C">Berries • Salads • Walk-in</text>
+
+          <!-- WEST SIDE -->
+          <rect x="30" y="162" width="110" height="162" rx="5" fill="#ecfeff" stroke="#06b6d4" stroke-width="1.4" />
+          <text x="85" y="238" text-anchor="middle" font-size="8.5" font-weight="800" fill="#155e75">BEVERAGES</text>
+          <text x="85" y="252" text-anchor="middle" font-size="7" font-weight="600" fill="#0e7490">Poppi • Sodas</text>
+
+          <rect x="30" y="336" width="110" height="142" rx="5" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" />
+          <text x="85" y="400" text-anchor="middle" font-size="8.2" font-weight="800" fill="#334155">PAPER GOODS</text>
+          <text x="85" y="414" text-anchor="middle" font-size="7" font-weight="600" fill="#475569">TP • Towels</text>
+
+          <rect x="30" y="488" width="210" height="66" rx="5" fill="#e2e8f0" stroke="#64748b" stroke-width="1.4" />
+          <text x="135" y="524" text-anchor="middle" font-size="8.5" font-weight="800" fill="#334155">TIRE &amp; BATTERY / PETS</text>
+
+          <rect x="154" y="264" width="120" height="214" rx="6" fill="#e0f2fe" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="4 2" />
+          <text x="214" y="282" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0369a1">FREEZER AISLES</text>
+
+          <!-- NORTH-CENTER -->
+          <rect x="226" y="124" width="332" height="134" rx="6" fill="#e0f2fe" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="4 2" />
+          <text x="392" y="142" text-anchor="middle" font-size="9" font-weight="800" fill="#0369a1">OPEN REFRIGERATED CASES</text>
+          <text x="392" y="154" text-anchor="middle" font-size="7.5" font-weight="600" fill="#0284c7">Whipped Cream • Cookie Dough • Butter • Cheese</text>
+
+          <rect x="576" y="124" width="176" height="158" rx="6" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.4" />
+          <text x="664" y="142" text-anchor="middle" font-size="9" font-weight="800" fill="#166534">DRY PRODUCE</text>
+          <text x="664" y="154" text-anchor="middle" font-size="7.3" font-weight="600" fill="#15803d">Potatoes • Tomatoes</text>
+
+          <!-- CENTER -->
+          <rect x="288" y="282" width="132" height="268" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.1" />
+          <text x="354" y="300" text-anchor="middle" font-size="8.5" font-weight="800" fill="#92400e">PANTRY &amp; BAKING</text>
+
+          <rect x="432" y="282" width="132" height="268" rx="6" fill="#fef2f2" stroke="#f87171" stroke-width="1.1" />
+          <text x="498" y="300" text-anchor="middle" font-size="8.5" font-weight="800" fill="#991b1b">SNACKS &amp; CANDY</text>
+
+          <rect x="576" y="302" width="176" height="148" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" />
+          <text x="664" y="320" text-anchor="middle" font-size="8.8" font-weight="800" fill="#334155">CLOTHING &amp; BOOKS</text>
+
+          <rect x="576" y="464" width="176" height="90" rx="6" fill="#f0fdfa" stroke="#14b8a6" stroke-width="1.4" />
+          <text x="664" y="512" text-anchor="middle" font-size="8.5" font-weight="800" fill="#115e59">PHARMACY &amp; HEALTH</text>
+
+          <!-- EAST SIDE -->
+          <rect x="774" y="128" width="146" height="156" rx="6" fill="#faf5ff" stroke="#c084fc" stroke-width="1.3" />
+          <text x="847" y="146" text-anchor="middle" font-size="9" font-weight="800" fill="#6b21a8">WINE &amp; BEER</text>
+
+          <rect x="774" y="302" width="146" height="122" rx="6" fill="#fefce8" stroke="#eab308" stroke-width="1.3" />
+          <text x="847" y="320" text-anchor="middle" font-size="8.8" font-weight="800" fill="#854d0e">SEASONAL &amp; HOME</text>
+
+          <rect x="774" y="442" width="146" height="108" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" />
+          <text x="847" y="472" text-anchor="middle" font-size="8.8" font-weight="800" fill="#1e293b">ELECTRONICS &amp; TVs</text>
+
+          <!-- SOUTH FRONT END (Sam's Club Keller) -->
+          <rect x="44" y="638" width="132" height="30" rx="4" fill="#ccfbf1" stroke="#00857C" stroke-width="2" />
+          <text x="110" y="657" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0f766e">SCAN &amp; GO EXIT</text>
+
+          <rect x="190" y="616" width="90" height="44" rx="4" fill="#fff7ed" stroke="#fb923c" stroke-width="1.4" />
+          <text x="235" y="642" text-anchor="middle" font-size="8.5" font-weight="800" fill="#c2410c">CAFÉ</text>
+
+          <rect x="296" y="578" width="286" height="52" rx="6" fill="#eff6ff" stroke="#0067A0" stroke-width="1.8" />
+          <rect x="366" y="595" width="146" height="18" rx="4" fill="#0067A0" />
+          <text x="439" y="608" text-anchor="middle" font-size="10" font-weight="800" fill="#ffffff">CHECKOUT LANES</text>
+
+          <rect x="602" y="616" width="124" height="44" rx="4" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" />
+          <text x="664" y="642" text-anchor="middle" font-size="7.8" font-weight="800" fill="#334155">MEMBER SERVICES</text>
+
+          <rect x="812" y="638" width="132" height="32" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="2" />
+          <text x="878" y="658" text-anchor="middle" font-size="11" font-weight="800" fill="#065f46">ENTRANCE</text>
+        </svg>
+      `;
+    }
+
+    // =========================================================================
+    // 7. MASTER RENDER PIPELINE
+    // =========================================================================
+
+    function renderAll() {
+      if (state.view === 'compare') {
+        document.getElementById('compareView').classList.remove('hidden');
+        document.getElementById('storeView').classList.add('hidden');
+        document.getElementById('storeSwitcherBar').classList.add('hidden');
+        document.getElementById('headerTitle').textContent = 'Warehouse Club Optimizer';
+        document.getElementById('headerStoreBadge').textContent = 'Southlake & Keller';
+        document.getElementById('headerSubtitle').textContent = "Compare Costco Southlake (#669) vs. Sam's Club Keller (201 Golden Triangle Blvd)";
+        renderCompareDashboard();
+      } else {
+        document.getElementById('compareView').classList.add('hidden');
+        document.getElementById('storeView').classList.remove('hidden');
+        document.getElementById('storeSwitcherBar').classList.remove('hidden');
+
+        const store = STORES[state.activeStore];
+        const otherStore = STORES[state.activeStore === 'costco' ? 'sams' : 'costco'];
+
+        document.getElementById('headerTitle').textContent = store.name;
+        document.getElementById('headerStoreBadge').textContent = state.activeStore === 'costco' ? 'Hwy 114' : 'Golden Triangle Blvd';
+        document.getElementById('headerSubtitle').textContent = store.address;
+
+        const switchBtn = document.getElementById('switchOtherStoreBtn');
+        switchBtn.textContent = `Switch to ${otherStore.shortName} ⇄`;
+        switchBtn.className = state.activeStore === 'costco'
+          ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition active:scale-95 border bg-teal-50 text-samsBlue border-teal-200 hover:bg-teal-100'
+          : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition active:scale-95 border bg-blue-50 text-costcoBlue border-blue-200 hover:bg-blue-100';
+
+        document.getElementById('mapTitle').textContent = `${store.shortName} Floor Plan`;
+        document.getElementById('floorplanSvgHost').innerHTML = state.activeStore === 'costco' ? getCostcoSvg() : getSamsSvg();
+
+        const route = computeRoute(state.activeStore);
+        applyAppModeLayout();
+        renderRouteSvg(route);
+        renderPins(route);
+        renderBudgetAndHud(route);
+        renderChecklist(route);
+        updateStoreControlsUI(route);
+      }
+      requestAnimationFrame(updateStickyHeaderOffset);
+    }
+
+    function updateStickyHeaderOffset() {
+      const header = document.getElementById('appHeader');
+      if (header) {
+        document.documentElement.style.setProperty('--header-height', `${Math.ceil(header.getBoundingClientRect().height)}px`);
+      }
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      const headerEl = document.getElementById('appHeader');
+      if (headerEl) new ResizeObserver(updateStickyHeaderOffset).observe(headerEl);
+    }
+    window.addEventListener('resize', updateStickyHeaderOffset);
+
+    // =========================================================================
+    // 8. STEP 1: COMPARE STORES DASHBOARD RENDERER
+    // =========================================================================
+
+    function renderCompareDashboard() {
+      let costcoTotal = 0;
+      let samsTotal = 0;
+      const count = state.items.length;
+
+      state.items.forEach(item => {
+        const q = Number(item.qty) || 1;
+        costcoTotal += (Number(item.prices.costco) || 0) * q;
+        samsTotal += (Number(item.prices.sams) || 0) * q;
+      });
+
+      document.getElementById('compareCostcoTotal').textContent = formatMoney(costcoTotal);
+      document.getElementById('compareSamsTotal').textContent = formatMoney(samsTotal);
+      document.getElementById('compareCostcoAvail').textContent = `${count} / ${count} items`;
+      document.getElementById('compareSamsAvail').textContent = `${count} / ${count} items`;
+
+      const diff = Math.abs(costcoTotal - samsTotal);
+      const diffBadge = document.getElementById('priceDiffBadge');
+      if (diff < 10) {
+        const cheaper = costcoTotal <= samsTotal ? 'Costco' : "Sam's Club";
+        diffBadge.innerHTML = `<span>⚖️</span> Virtually the same (~${formatMoney(diff)} less at ${cheaper})`;
+        diffBadge.className = 'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-slate-800 text-xs sm:text-sm font-bold self-start sm:self-auto shadow-2xs';
+      } else if (costcoTotal < samsTotal) {
+        diffBadge.innerHTML = `<span>💰</span> Save ~${formatMoney(diff)} at Costco Southlake`;
+        diffBadge.className = 'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-bold self-start sm:self-auto shadow-2xs';
+      } else {
+        diffBadge.innerHTML = `<span>💰</span> Save ~${formatMoney(diff)} at Sam's Club Keller`;
+        diffBadge.className = 'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-bold self-start sm:self-auto shadow-2xs';
+      }
+
+      const tbody = document.getElementById('compareTableBody');
+      tbody.innerHTML = '';
+
+      state.items.forEach(item => {
+        const norm = normalizeKey(item.name);
+        const q = Number(item.qty) || 1;
+        const cSaved = state.priceMem.costco[norm] !== undefined;
+        const sSaved = state.priceMem.sams[norm] !== undefined;
+
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50/80 transition';
+
+        tr.innerHTML = `
+          <td class="py-2.5 px-3 sm:px-4 align-top">
+            <div class="font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
+              ${q > 1 ? `<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-extrabold">${q}×</span>` : ''}
+              <span>${escapeHtml(item.name)}</span>
+            </div>
+            ${item.note ? `<div class="text-[11px] text-slate-500 italic mt-0.5">${escapeHtml(item.note)}</div>` : ''}
+          </td>
+          <td class="py-2.5 px-3 sm:px-4 text-right align-top" data-cell-store="costco">
+            ${renderComparePriceCell(item, 'costco', cSaved)}
+          </td>
+          <td class="py-2.5 px-3 sm:px-4 text-right align-top" data-cell-store="sams">
+            ${renderComparePriceCell(item, 'sams', sSaved)}
+          </td>
+        `;
+
+        // Attach inline price edit handlers
+        ['costco', 'sams'].forEach(storeId => {
+          const cell = tr.querySelector(`[data-cell-store="${storeId}"]`);
+          const btn = cell.querySelector('.compare-price-btn');
+          if (btn) {
+            btn.addEventListener('click', () => {
+              state.editingPriceTarget = { itemId: item.id, storeId };
+              renderCompareDashboard();
+              setTimeout(() => {
+                const inp = document.querySelector('.compare-price-input');
+                if (inp) { inp.focus(); inp.select(); }
+              }, 10);
+            });
+          }
+          const form = cell.querySelector('.compare-price-form');
+          if (form) {
+            form.addEventListener('submit', (e) => {
+              e.preventDefault();
+              const val = parseFloat(form.querySelector('.compare-price-input').value);
+              if (!isNaN(val) && val >= 0) {
+                item.prices[storeId] = Number(val.toFixed(2));
+                if (norm) state.priceMem[storeId][norm] = item.prices[storeId];
+                showToast(`Saved ${formatMoney(item.prices[storeId])} at ${STORES[storeId].shortName}`);
+              }
+              state.editingPriceTarget = null;
+              saveState();
+              renderCompareDashboard();
+            });
+          }
+        });
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderComparePriceCell(item, storeId, isSaved) {
+      const isEditing = state.editingPriceTarget &&
+        state.editingPriceTarget.itemId === item.id &&
+        state.editingPriceTarget.storeId === storeId;
+
+      if (isEditing) {
+        return `
+          <form class="compare-price-form inline-flex items-center justify-end gap-1">
+            <span class="text-xs text-slate-400 font-bold">$</span>
+            <input type="number" inputmode="decimal" step="0.01" min="0" value="${Number(item.prices[storeId]).toFixed(2)}"
+              class="compare-price-input w-20 sm:w-16 text-base sm:text-xs font-bold px-2 sm:px-1.5 py-1 rounded-lg border border-costcoBlue bg-white text-slate-900 focus:outline-none" />
+            <button type="submit" class="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-lg bg-slate-900 text-white text-xs sm:text-[10px] font-bold">OK</button>
+          </form>
+        `;
+      }
+
+      const lineTotal = (Number(item.prices[storeId]) || 0) * (Number(item.qty) || 1);
+      return `
+        <button type="button" class="compare-price-btn inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 font-bold text-slate-900 transition">
+          ${isSaved ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>' : ''}
+          <span>${formatMoney(lineTotal)}</span>
+        </button>
+        <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(item.tags[storeId])}</div>
+      `;
+    }
+
+    // =========================================================================
+    // 9. STEP 2: ACTIVE STORE MAP, PINS, BUDGET HUD & CHECKLIST
+    // =========================================================================
+
+    function applyAppModeLayout() {
+      const isShop = state.appMode === 'shop';
+      const shopHud = document.getElementById('shopModeHud');
+      const mobilePlanTabs = document.getElementById('mobilePlanTabs');
+      const mapSection = document.getElementById('mapSection');
+      const checklistSection = document.getElementById('checklistSection');
+      const workspaceGrid = document.getElementById('workspaceGrid');
+      const mainWorkspace = document.getElementById('mainWorkspace');
+      const mapToolbar = document.getElementById('mapToolbar');
+      const mapFooter = document.getElementById('mapFooter');
+      const planChecklistHeader = document.getElementById('planChecklistHeader');
+      const budgetBar = document.getElementById('budgetBar');
+      const checklistContainer = document.getElementById('checklistContainer');
+
+      if (isShop) {
+        shopHud.classList.remove('hidden');
+        mobilePlanTabs.classList.add('hidden');
+        mainWorkspace.className = 'flex-1 max-w-3xl w-full mx-auto safe-main pt-3 sm:pt-4';
+        workspaceGrid.className = 'grid grid-cols-1 gap-4 items-start';
+        mapSection.className = `${state.shopMiniMapOpen ? 'block' : 'hidden'} bg-white rounded-2xl border border-slate-200 shadow-sm p-3`;
+        mapToolbar.classList.add('hidden');
+        mapFooter.classList.add('hidden');
+        checklistSection.className = 'block bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-5';
+        planChecklistHeader.classList.add('hidden');
+        budgetBar.classList.add('hidden');
+        checklistContainer.className = 'space-y-3.5';
+        document.getElementById('toggleMiniMapLabel').textContent = state.shopMiniMapOpen ? 'Hide Map' : 'Show Map';
+      } else {
+        shopHud.classList.add('hidden');
+        mobilePlanTabs.classList.remove('hidden');
+        mainWorkspace.className = 'flex-1 max-w-[1440px] w-full mx-auto safe-main pt-4 sm:pt-5';
+        workspaceGrid.className = 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start';
+        mapToolbar.classList.remove('hidden');
+        mapFooter.classList.remove('hidden');
+        planChecklistHeader.classList.remove('hidden');
+        budgetBar.classList.remove('hidden');
+        checklistContainer.className = 'space-y-3.5 max-h-[540px] overflow-y-auto pr-1';
+
+        const mapTabActive = document.getElementById('tabMapBtn').classList.contains('bg-slate-900');
+        mapSection.className = `${mapTabActive ? 'block' : 'hidden lg:block'} lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-5`;
+        checklistSection.className = `${!mapTabActive ? 'block' : 'hidden lg:block'} lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-5`;
+      }
+    }
+
+    function updateStoreControlsUI(route) {
+      // Plan vs Shop Mode buttons
+      const planBtn = document.getElementById('appModePlanBtn');
+      const shopBtn = document.getElementById('appModeShopBtn');
+      if (state.appMode === 'plan') {
+        planBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold transition bg-white text-slate-900 shadow-2xs';
+        shopBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900';
+      } else {
+        shopBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold transition bg-emerald-600 text-white shadow-2xs';
+        planBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900';
+      }
+
+      // Cart Physics Toggle & Tooltip
+      document.getElementById('cartPhysicsToggle').checked = state.cartPhysics;
+      const modePill = document.getElementById('routeModeActivePill');
+      const tooltipEl = document.getElementById('cartPhysicsTooltipText');
+      const orderSub = document.getElementById('checklistOrderSubtitle');
+
+      if (state.cartPhysics) {
+        modePill.textContent = '🛒 Cart Physics ON';
+        modePill.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-costcoBlue text-white';
+        tooltipEl.textContent = 'Loads heavy/bulky items first for a stable cart base and saves cold/refrigerated items for the final stretch (may add slight backtracking).';
+        orderSub.textContent = 'Cart Physics order (heavy base → cold last)';
+      } else {
+        modePill.textContent = '⚡ Fastest Path';
+        modePill.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white';
+        tooltipEl.textContent = 'Default: pure shortest physical loop from Entrance to Checkout with zero backtracking.';
+        orderSub.textContent = 'Fastest walk-in to walk-out order';
+      }
+
+      // Pin visibility
+      const pinsAllBtn = document.getElementById('pinsAllBtn');
+      const pinsActiveBtn = document.getElementById('pinsActiveBtn');
+      if (state.pinVisibility === 'all') {
+        pinsAllBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-white text-slate-900 shadow-2xs';
+        pinsActiveBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition text-slate-600 hover:text-slate-900';
+      } else {
+        pinsActiveBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition bg-white text-slate-900 shadow-2xs';
+        pinsAllBtn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition text-slate-600 hover:text-slate-900';
+      }
+
+      // Route Stats Pill
+      const pill = document.getElementById('routeStatsPill');
+      pill.textContent = route.stops.length === 0
+        ? 'All stops complete!'
+        : `${route.stops.length} stop${route.stops.length === 1 ? '' : 's'} left • ~${route.totalFeet} ft`;
+    }
+
+    function renderBudgetAndHud(route) {
+      const storeId = state.activeStore;
+      let estTotal = 0;
+      let inCartTotal = 0;
+      let checkedCount = 0;
+
+      state.items.forEach(item => {
+        const lineTotal = (Number(item.prices[storeId]) || 0) * (Number(item.qty) || 1);
+        estTotal += lineTotal;
+        if (item.checked) { inCartTotal += lineTotal; checkedCount++; }
+      });
+
+      const remaining = Math.max(0, estTotal - inCartTotal);
+      const totalItems = state.items.length;
+      const pct = totalItems === 0 ? 0 : Math.round((checkedCount / totalItems) * 100);
+
+      document.getElementById('budgetEstTotal').textContent = formatMoney(estTotal);
+      document.getElementById('budgetInCart').textContent = formatMoney(inCartTotal);
+      document.getElementById('budgetRemaining').textContent = formatMoney(remaining);
+      document.getElementById('progressPill').textContent = `${checkedCount} / ${totalItems}`;
+      document.getElementById('mobileChecklistBadge').textContent = `${checkedCount}/${totalItems}`;
+      document.getElementById('progressBar').style.width = `${pct}%`;
+
+      document.getElementById('hudProgressText').textContent = `${checkedCount} / ${totalItems} items`;
+      document.getElementById('hudInCartTotal').textContent = formatMoney(inCartTotal);
+      document.getElementById('hudEstTotal').textContent = formatMoney(estTotal);
+      document.getElementById('hudProgressBar').style.width = `${pct}%`;
+
+      const nextBanner = document.getElementById('hudNextStopBanner');
+      if (route.stops.length > 0) {
+        const nextZone = ZONE_MAP[route.stops[0].zoneId];
+        nextBanner.innerHTML = `Next Stop (#1): <span class="text-white font-bold">${nextZone.icon} ${nextZone.short}</span>`;
+      } else {
+        nextBanner.innerHTML = `<span class="text-emerald-400 font-bold">✓ All stops done — head to Checkout!</span>`;
+      }
+    }
+
+    function renderRouteSvg(route) {
+      const group = document.getElementById('routeLinesGroup');
+      group.innerHTML = '';
+      if (route.stops.length === 0) return;
+
+      const store = STORES[state.activeStore];
+      const pts = [store.anchors.ENTRANCE, ...route.stops.map(s => ({ x: s.x, y: s.y })), store.anchors.CHECKOUT];
+      const svgPts = pts.map(p => ({ x: (p.x / 100) * 1000, y: (p.y / 100) * 688 }));
+      const dStr = svgPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+
+      const halo = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      halo.setAttribute('d', dStr);
+      halo.setAttribute('fill', 'none');
+      halo.setAttribute('stroke', 'rgba(255,255,255,0.88)');
+      halo.setAttribute('stroke-width', '8');
+      halo.setAttribute('stroke-linecap', 'round');
+      halo.setAttribute('stroke-linejoin', 'round');
+      group.appendChild(halo);
+
+      const mainLine = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      mainLine.setAttribute('d', dStr);
+      mainLine.setAttribute('fill', 'none');
+      mainLine.setAttribute('stroke', store.brandColor);
+      mainLine.setAttribute('stroke-width', '3.5');
+      mainLine.setAttribute('stroke-dasharray', '10 6');
+      mainLine.setAttribute('stroke-linecap', 'round');
+      mainLine.setAttribute('stroke-linejoin', 'round');
+      mainLine.setAttribute('class', 'route-path-animated');
+      group.appendChild(mainLine);
+
+      for (let i = 0; i < svgPts.length - 1; i++) {
+        const a = svgPts[i], b = svgPts[i + 1];
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        if (segLen < 55) continue;
+        const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+        const ux = (b.x - a.x) / segLen, uy = (b.y - a.y) / segLen;
+        const arrowLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        arrowLine.setAttribute('x1', (midX - ux * 6).toFixed(1));
+        arrowLine.setAttribute('y1', (midY - uy * 6).toFixed(1));
+        arrowLine.setAttribute('x2', (midX + ux * 6).toFixed(1));
+        arrowLine.setAttribute('y2', (midY + uy * 6).toFixed(1));
+        arrowLine.setAttribute('stroke', store.brandColor);
+        arrowLine.setAttribute('stroke-width', '2.5');
+        arrowLine.setAttribute('marker-end', 'url(#routeArrow)');
+        group.appendChild(arrowLine);
+      }
+    }
+
+    function renderPins(route) {
+      const layer = document.getElementById('pinsLayer');
+      layer.innerHTML = '';
+
+      const storeId = state.activeStore;
+      const coords = state.coords[storeId];
+      const stopNumByZone = {};
+      route.stops.forEach((s, idx) => { stopNumByZone[s.zoneId] = idx + 1; });
+
+      const totalByZone = {}, uncheckedByZone = {};
+      state.items.forEach(item => {
+        const zid = item.zones[storeId];
+        totalByZone[zid] = (totalByZone[zid] || 0) + 1;
+        if (!item.checked) uncheckedByZone[zid] = (uncheckedByZone[zid] || 0) + 1;
+      });
+
+      const isLocked = state.appMode === 'shop';
+
+      ZONES.forEach(zone => {
+        const pos = coords[zone.id];
+        if (!pos) return;
+        const stopNum = stopNumByZone[zone.id];
+        const totalCount = totalByZone[zone.id] || 0;
+        const uncheckedCount = uncheckedByZone[zone.id] || 0;
+        const isDone = totalCount > 0 && uncheckedCount === 0;
+        const isSelected = !isLocked && state.selectedZoneId === zone.id;
+        const isNextStop = stopNum === 1;
+
+        if ((state.pinVisibility === 'active' || isLocked) && totalCount === 0 && !isSelected) return;
+
+        const pin = document.createElement('div');
+        pin.dataset.zoneId = zone.id;
+        pin.style.left = `${pos.x}%`;
+        pin.style.top = `${pos.y}%`;
+
+        let styleClasses = zone.cold ? 'bg-sky-50/95 border-sky-400 text-sky-950' : 'bg-white/95 border-slate-300 text-slate-800';
+        if (stopNum) styleClasses = zone.cold ? 'bg-sky-100 border-costcoBlue text-slate-900 shadow-md' : 'bg-white border-costcoBlue text-slate-900 shadow-md';
+        if (isDone) styleClasses = 'bg-emerald-50 border-emerald-500 text-emerald-900 shadow-sm';
+        if (isNextStop) styleClasses += ' is-next-stop';
+        if (isSelected) styleClasses += ' is-selected border-costcoRed';
+        if (isLocked) styleClasses += ' is-locked';
+
+        pin.className = `zone-pin rounded-xl border-2 px-2 py-1 sm:px-2.5 sm:py-1.5 flex items-center gap-1.5 shadow-sm whitespace-nowrap ${styleClasses}`;
+        pin.innerHTML = `
+          ${stopNum ? `<span class="w-5 h-5 rounded-full ${isNextStop ? 'bg-costcoRed' : 'bg-costcoBlue'} text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">${stopNum}</span>`
+            : isDone ? `<span class="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">✓</span>`
+            : `<span class="text-xs sm:text-sm leading-none">${zone.icon}</span>`}
+          <div class="flex flex-col leading-tight">
+            <span class="text-[10px] sm:text-[11px] font-bold tracking-tight">${stopNum || isDone ? zone.icon + ' ' : ''}${zone.short}</span>
+            ${totalCount > 0 ? `<span class="text-[9px] font-semibold ${isDone ? 'text-emerald-700' : 'text-costcoBlue'}">${isDone ? 'Done' : `${uncheckedCount} item${uncheckedCount === 1 ? '' : 's'}`}</span>` : ''}
+          </div>
+        `;
+
+        if (!isLocked) attachPointerDrag(pin, zone.id);
+        layer.appendChild(pin);
+      });
+    }
+
+    // Pointer Events Dragging + Tap-to-Move (Mobile Safari scroll-safe)
+    function attachPointerDrag(pinEl, zoneId) {
+      let isPointerDown = false, hasDragged = false, canDrag = false, startX = 0, startY = 0, activePointerId = null;
+      const mapCanvas = document.getElementById('mapCanvas');
+
+      pinEl.addEventListener('pointerdown', (e) => {
+        if (state.appMode === 'shop') return;
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        e.stopPropagation();
+        isPointerDown = true; hasDragged = false; activePointerId = e.pointerId;
+        startX = e.clientX; startY = e.clientY;
+        // On touch devices, only drag an already-selected pin so casual swipes over the map scroll the page smoothly.
+        canDrag = e.pointerType !== 'touch' || state.selectedZoneId === zoneId;
+        if (canDrag) {
+          try { pinEl.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+      });
+
+      pinEl.addEventListener('pointermove', (e) => {
+        if (!isPointerDown || e.pointerId !== activePointerId) return;
+        const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
+        if (!canDrag) {
+          if (dist > 10) isPointerDown = false;
+          return;
+        }
+        if (!hasDragged && dist > 6) {
+          hasDragged = true;
+          pinEl.classList.add('is-dragging');
+          state.selectedZoneId = null;
+        }
+        if (hasDragged) {
+          const rect = mapCanvas.getBoundingClientRect();
+          const cx = Math.max(6, Math.min(94, ((e.clientX - rect.left) / rect.width) * 100));
+          const cy = Math.max(7, Math.min(88, ((e.clientY - rect.top) / rect.height) * 100));
+          state.coords[state.activeStore][zoneId] = { x: Number(cx.toFixed(1)), y: Number(cy.toFixed(1)) };
+          pinEl.style.left = `${cx}%`;
+          pinEl.style.top = `${cy}%`;
+          const liveRoute = computeRoute(state.activeStore);
+          renderRouteSvg(liveRoute);
+          updateStoreControlsUI(liveRoute);
+        }
+      });
+
+      function finishPointer(e) {
+        if (!isPointerDown || e.pointerId !== activePointerId) return;
+        isPointerDown = false;
+        if (canDrag) {
+          try { pinEl.releasePointerCapture(e.pointerId); } catch (err) {}
+        }
+        pinEl.classList.remove('is-dragging');
+        if (e.type === 'pointercancel') {
+          if (hasDragged) { saveState(); renderAll(); }
+          return;
+        }
+        if (hasDragged) {
+          saveState();
+          renderAll();
+        } else {
+          const nextSelected = state.selectedZoneId === zoneId ? null : zoneId;
+          state.selectedZoneId = nextSelected;
+          if (nextSelected && e.pointerType === 'touch') {
+            showToast(`Selected ${ZONE_MAP[zoneId].short} — drag it or tap map to move`);
+          }
+          renderAll();
+        }
+      }
+      pinEl.addEventListener('pointerup', finishPointer);
+      pinEl.addEventListener('pointercancel', finishPointer);
+    }
+
+    // Tap-to-move on map canvas: triggers only on genuine taps (< 10px movement), never on page scroll
+    let mapTapStart = null;
+    const mapCanvasEl = document.getElementById('mapCanvas');
+    mapCanvasEl.addEventListener('pointerdown', (e) => {
+      if (state.appMode === 'shop' || !state.selectedZoneId || e.target.closest('.zone-pin')) {
+        mapTapStart = null;
+        return;
+      }
+      mapTapStart = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    mapCanvasEl.addEventListener('pointercancel', () => { mapTapStart = null; });
+    mapCanvasEl.addEventListener('pointerup', (e) => {
+      if (!mapTapStart || e.pointerId !== mapTapStart.pointerId) return;
+      const dist = Math.hypot(e.clientX - mapTapStart.x, e.clientY - mapTapStart.y);
+      mapTapStart = null;
+      if (dist > 10 || state.appMode === 'shop' || !state.selectedZoneId || e.target.closest('.zone-pin')) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const cx = Math.max(6, Math.min(94, ((e.clientX - rect.left) / rect.width) * 100));
+      const cy = Math.max(7, Math.min(88, ((e.clientY - rect.top) / rect.height) * 100));
+      const movedZone = ZONE_MAP[state.selectedZoneId];
+      state.coords[state.activeStore][state.selectedZoneId] = { x: Number(cx.toFixed(1)), y: Number(cy.toFixed(1)) };
+      state.selectedZoneId = null;
+      saveState();
+      showToast(`Moved ${movedZone.short}`);
+      renderAll();
+    });
+
+    // Checklist Renderer
+    function renderChecklist(route) {
+      const container = document.getElementById('checklistContainer');
+      const reviewBanner = document.getElementById('needsReviewBanner');
+      const storeId = state.activeStore;
+      const reviewCount = state.items.filter(i => i.needsReview).length;
+
+      if (reviewCount > 0) {
+        reviewBanner.classList.remove('hidden');
+        document.getElementById('needsReviewCountText').textContent = `Needs Zone Review (${reviewCount})`;
+      } else {
+        reviewBanner.classList.add('hidden');
+      }
+
+      container.innerHTML = '';
+      if (state.items.length === 0) {
+        container.innerHTML = `<div class="text-center py-8 text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">Your list is empty. Tap "Paste / Edit List" above.</div>`;
+        return;
+      }
+
+      const renderedZones = new Set();
+      route.stops.forEach((stop, idx) => {
+        renderedZones.add(stop.zoneId);
+        const zoneItems = state.items.filter(i => i.zones[storeId] === stop.zoneId);
+        container.appendChild(buildChecklistGroup(stop.zoneId, zoneItems, idx + 1, false));
+      });
+
+      if (!(state.appMode === 'shop' && state.hideCompleted)) {
+        const completedZoneIds = [...new Set(state.items.map(i => i.zones[storeId]))].filter(id => !renderedZones.has(id));
+        completedZoneIds.forEach(zid => {
+          const zoneItems = state.items.filter(i => i.zones[storeId] === zid);
+          if (zoneItems.length > 0) container.appendChild(buildChecklistGroup(zid, zoneItems, null, true));
+        });
+      }
+    }
+
+    function buildChecklistGroup(zoneId, items, stopNum, isDone) {
+      const zone = ZONE_MAP[zoneId];
+      const storeId = state.activeStore;
+      const isShop = state.appMode === 'shop';
+      const isNext = stopNum === 1;
+
+      const wrapper = document.createElement('div');
+      wrapper.className = `rounded-xl border transition overflow-hidden ${
+        isDone ? 'border-emerald-200 bg-emerald-50/30 opacity-75'
+          : isNext && isShop ? 'border-costcoBlue ring-2 ring-costcoBlue/15 bg-white shadow-sm'
+          : 'border-slate-200 bg-white'
+      }`;
+
+      wrapper.innerHTML = `
+        <div class="px-3 py-2.5 ${isDone ? 'bg-emerald-50/70' : zone.cold ? 'bg-sky-50/80' : 'bg-slate-50'} border-b border-slate-100 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-6 h-6 rounded-full ${isDone ? 'bg-emerald-600' : isNext ? 'bg-costcoRed' : 'bg-costcoBlue'} text-white text-[11px] font-extrabold flex items-center justify-center shrink-0">
+              ${isDone ? '✓' : stopNum}
+            </span>
+            <div class="min-w-0">
+              <div class="text-xs sm:text-sm font-bold text-slate-900 truncate">${zone.icon} ${zone.name}</div>
+              <div class="text-[10px] text-slate-500 truncate">${zone.sub}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            ${isNext ? '<span class="text-[10px] font-bold text-costcoRed bg-red-50 border border-red-200 px-1.5 py-0.5 rounded">NEXT</span>' : ''}
+            ${zone.cold ? '<span class="text-[10px] font-semibold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded">❄️ Cold</span>' : ''}
+          </div>
+        </div>
+      `;
+
+      const listEl = document.createElement('div');
+      listEl.className = 'divide-y divide-slate-100';
+      const zoneOptionsHtml = ZONES.map(z => `<option value="${z.id}">${z.icon} ${z.short}</option>`).join('');
+
+      items.forEach(item => {
+        const norm = normalizeKey(item.name);
+        const lineTotal = (Number(item.prices[storeId]) || 0) * (Number(item.qty) || 1);
+        const isSavedPrice = state.priceMem[storeId][norm] !== undefined;
+        const isEditingPrice = state.editingPriceTarget &&
+          state.editingPriceTarget.itemId === item.id &&
+          state.editingPriceTarget.storeId === storeId;
+
+        const row = document.createElement('div');
+        row.className = `${isShop ? 'px-3.5 py-3.5 cursor-pointer active:bg-blue-50/60' : 'px-3 py-2.5'} flex items-start gap-2.5 hover:bg-slate-50/80 transition ${item.needsReview ? 'bg-amber-50/40' : ''}`;
+
+        row.innerHTML = `
+          <input type="checkbox" ${item.checked ? 'checked' : ''} class="${isShop ? 'w-5 h-5 mt-0.5' : 'w-4 h-4 mt-0.5'} rounded border-slate-300 text-costcoBlue focus:ring-costcoBlue cursor-pointer shrink-0" />
+          <div class="flex-1 min-w-0">
+            <div class="flex items-baseline gap-1.5 flex-wrap">
+              ${item.qty > 1 ? `<span class="px-1.5 py-0.5 rounded-md bg-costcoBlue/10 text-costcoBlue text-[11px] font-extrabold">${item.qty}×</span>` : ''}
+              <span class="${isShop ? 'text-base' : 'text-sm'} font-semibold ${item.checked ? 'line-through text-slate-400' : 'text-slate-900'} leading-snug">${escapeHtml(item.name)}</span>
+              ${item.needsReview ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">Assign Zone</span>` : ''}
+            </div>
+            ${item.note ? `<div class="text-xs text-slate-500 mt-0.5 italic">${escapeHtml(item.note)}</div>` : ''}
+            ${(!isShop || item.needsReview) ? `
+              <div class="mt-1.5">
+                <select class="zone-select text-base sm:text-[11px] ${item.needsReview ? 'text-amber-900 bg-amber-100 border border-amber-300 font-semibold' : 'text-slate-600 bg-slate-100 border-0'} rounded-md px-2 py-1 sm:px-1.5 sm:py-0.5 max-w-[200px] sm:max-w-[175px]">
+                  ${zoneOptionsHtml}
+                </select>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${isEditingPrice ? `
+              <form class="price-edit-form flex items-center gap-1">
+                <span class="text-xs text-slate-400 font-bold">$</span>
+                <input type="number" inputmode="decimal" step="0.01" min="0" value="${Number(item.prices[storeId]).toFixed(2)}" class="price-input w-20 sm:w-16 text-base sm:text-xs font-bold px-2 sm:px-1.5 py-1 rounded-lg border border-costcoBlue bg-white" />
+                <button type="submit" class="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-lg bg-costcoBlue text-white text-xs sm:text-[10px] font-bold">OK</button>
+              </form>
+            ` : `
+              <button type="button" class="price-pill inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold border transition ${item.checked ? 'bg-slate-100 text-slate-400 border-slate-200' : 'bg-slate-50 hover:bg-blue-50 text-slate-700 border-slate-200'}">
+                ${isSavedPrice ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>' : ''}
+                <span>${formatMoney(lineTotal)}</span>
+              </button>
+            `}
+            ${!isShop ? `
+              <button type="button" class="del-btn p-1 text-slate-300 hover:text-costcoRed rounded-lg transition" title="Remove">✕</button>
+            ` : ''}
+          </div>
+        `;
+
+        const cb = row.querySelector('input[type="checkbox"]');
+        cb.addEventListener('change', (e) => { e.stopPropagation(); item.checked = cb.checked; saveState(); renderAll(); });
+
+        if (isShop) {
+          row.addEventListener('click', (e) => {
+            if (e.target.closest('select, button, input, form')) return;
+            item.checked = !item.checked; saveState(); renderAll();
+          });
+        }
+
+        const sel = row.querySelector('.zone-select');
+        if (sel) {
+          sel.value = item.zones[storeId];
+          sel.addEventListener('click', e => e.stopPropagation());
+          sel.addEventListener('change', (e) => {
+            e.stopPropagation();
+            item.zones[storeId] = sel.value;
+            item.needsReview = false;
+            if (norm) state.customDict[storeId][norm] = sel.value;
+            saveState();
+            showToast(`Saved "${item.name}" → ${ZONE_MAP[sel.value].short}`);
+            renderAll();
+          });
+        }
+
+        const pricePill = row.querySelector('.price-pill');
+        if (pricePill) {
+          pricePill.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.editingPriceTarget = { itemId: item.id, storeId };
+            renderAll();
+            setTimeout(() => { const inp = document.querySelector('.price-input'); if (inp) { inp.focus(); inp.select(); } }, 10);
+          });
+        }
+
+        const priceForm = row.querySelector('.price-edit-form');
+        if (priceForm) {
+          priceForm.addEventListener('click', e => e.stopPropagation());
+          priceForm.addEventListener('submit', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const val = parseFloat(priceForm.querySelector('.price-input').value);
+            if (!isNaN(val) && val >= 0) {
+              item.prices[storeId] = Number(val.toFixed(2));
+              if (norm) state.priceMem[storeId][norm] = item.prices[storeId];
+              showToast(`Saved ${formatMoney(item.prices[storeId])} for "${item.name}"`);
+            }
+            state.editingPriceTarget = null;
+            saveState(); renderAll();
+          });
+        }
+
+        const delBtn = row.querySelector('.del-btn');
+        if (delBtn) {
+          delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.items = state.items.filter(i => i.id !== item.id);
+            saveState(); renderAll();
+          });
+        }
+
+        listEl.appendChild(row);
+      });
+
+      wrapper.appendChild(listEl);
+      return wrapper;
+    }
+
+    // =========================================================================
+    // 10. EVENT LISTENERS, SHAREABLE CHECKLIST & MODALS
+    // =========================================================================
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toastMessage').textContent = msg;
+      toast.classList.remove('opacity-0', 'translate-y-2');
+      toast.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        toast.classList.remove('opacity-100', 'translate-y-0');
+      }, 2400);
+    }
+
+    async function copyTextFallback(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.fontSize = '16px';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    // Step 1 -> Step 2 Navigation
+    document.getElementById('shopCostcoBtn').addEventListener('click', () => {
+      state.activeStore = 'costco'; state.view = 'store'; state.selectedZoneId = null; saveState(); renderAll(); window.scrollTo(0, 0);
+    });
+    document.getElementById('shopSamsBtn').addEventListener('click', () => {
+      state.activeStore = 'sams'; state.view = 'store'; state.selectedZoneId = null; saveState(); renderAll(); window.scrollTo(0, 0);
+    });
+    document.getElementById('backToCompareBtn').addEventListener('click', () => {
+      state.view = 'compare'; state.selectedZoneId = null; saveState(); renderAll(); window.scrollTo(0, 0);
+    });
+    document.getElementById('switchOtherStoreBtn').addEventListener('click', () => {
+      state.activeStore = state.activeStore === 'costco' ? 'sams' : 'costco';
+      state.selectedZoneId = null;
+      saveState();
+      showToast(`Switched to ${STORES[state.activeStore].shortName}`);
+      renderAll();
+    });
+
+    // Plan vs Shop Mode
+    document.getElementById('appModePlanBtn').addEventListener('click', () => { state.appMode = 'plan'; saveState(); renderAll(); });
+    document.getElementById('appModeShopBtn').addEventListener('click', () => { state.appMode = 'shop'; state.selectedZoneId = null; saveState(); renderAll(); });
+    document.getElementById('toggleMiniMapBtn').addEventListener('click', () => { state.shopMiniMapOpen = !state.shopMiniMapOpen; renderAll(); });
+    document.getElementById('hideCompletedCheckbox').addEventListener('change', (e) => { state.hideCompleted = e.target.checked; renderAll(); });
+
+    // Cart Physics Toggle (Default OFF = Fastest Path)
+    document.getElementById('cartPhysicsToggle').addEventListener('change', (e) => {
+      state.cartPhysics = e.target.checked;
+      saveState();
+      showToast(state.cartPhysics ? 'Cart Physics ON (heavy first, cold last)' : 'Fastest Path ON (zero backtracking)');
+      renderAll();
+    });
+    document.getElementById('cartPhysicsInfoBtn').addEventListener('click', () => {
+      showToast('Cart Physics: Heavy base first, cold items last (may add slight backtracking).');
+    });
+
+    // Pin Visibility
+    document.getElementById('pinsAllBtn').addEventListener('click', () => { state.pinVisibility = 'all'; saveState(); renderAll(); });
+    document.getElementById('pinsActiveBtn').addEventListener('click', () => { state.pinVisibility = 'active'; saveState(); renderAll(); });
+
+    // Mobile Tabs
+    const tabMapBtn = document.getElementById('tabMapBtn');
+    const tabChecklistBtn = document.getElementById('tabChecklistBtn');
+    tabMapBtn.addEventListener('click', () => {
+      tabMapBtn.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 bg-slate-900 text-white';
+      tabChecklistBtn.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 text-slate-600 bg-slate-100';
+      renderAll();
+    });
+    tabChecklistBtn.addEventListener('click', () => {
+      tabChecklistBtn.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 bg-slate-900 text-white';
+      tabMapBtn.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 text-slate-600 bg-slate-100';
+      renderAll();
+    });
+
+    // Quick Add, Clear, Restore, Reset Map, Copy JSON
+    document.getElementById('quickAddForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('quickAddInput');
+      const item = parseRawLine(input.value);
+      if (item) {
+        state.items.push(item); saveState(); input.value = '';
+        showToast(`Added "${item.name}"`);
+        renderAll();
+      }
+    });
+    document.getElementById('clearChecksBtn').addEventListener('click', () => {
+      state.items.forEach(i => i.checked = false); saveState(); showToast('Cleared checkmarks'); renderAll();
+    });
+    function restoreSample() {
+      state.items = parseRawListText(DEFAULT_RAW_LIST); saveState(); showToast('Restored 15-item sample list'); renderAll();
+    }
+    document.getElementById('restoreSampleBtn').addEventListener('click', restoreSample);
+    document.getElementById('compareRestoreSampleBtn').addEventListener('click', restoreSample);
+
+    document.getElementById('resetMapBtn').addEventListener('click', () => {
+      state.coords[state.activeStore] = JSON.parse(JSON.stringify(state.activeStore === 'costco' ? DEFAULT_COORDS_COSTCO : DEFAULT_COORDS_SAMS));
+      saveState(); showToast(`Reset ${STORES[state.activeStore].shortName} map`); renderAll();
+    });
+    document.getElementById('copyLayoutBtn').addEventListener('click', async () => {
+      const payload = JSON.stringify({ store: STORES[state.activeStore].name, coordinates: state.coords[state.activeStore] }, null, 2);
+      if (await copyTextFallback(payload)) showToast('Copied layout JSON!');
+    });
+    document.getElementById('scrollToReviewBtn').addEventListener('click', () => {
+      const target = document.querySelector('#checklistContainer .bg-amber-50\\/40');
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    // 1-Tap Share / Copy Optimized Checklist
+    document.getElementById('shareListBtn').addEventListener('click', async () => {
+      const storeId = state.activeStore;
+      const store = STORES[storeId];
+      const route = computeRoute(storeId);
+      let estTotal = 0;
+      state.items.forEach(i => estTotal += (Number(i.prices[storeId]) || 0) * (Number(i.qty) || 1));
+
+      const lines = [
+        `🛒 ${store.name} — ${state.cartPhysics ? 'Cart Physics' : 'Fastest Path'}`,
+        `Est. Checkout: ${formatMoney(estTotal)} (${state.items.length} items)`,
+        ``
+      ];
+      route.stops.forEach((stop, idx) => {
+        const z = ZONE_MAP[stop.zoneId];
+        lines.push(`Stop ${idx + 1}: ${z.icon} ${z.name}`);
+        state.items.filter(i => i.zones[storeId] === stop.zoneId).forEach(item => {
+          const check = item.checked ? '☑' : '☐';
+          const qStr = item.qty > 1 ? `${item.qty}x ` : '';
+          const nStr = item.note ? ` (${item.note})` : '';
+          lines.push(`  ${check} ${qStr}${item.name}${nStr} — ${formatMoney((Number(item.prices[storeId]) || 0) * (Number(item.qty) || 1))}`);
+        });
+        lines.push('');
+      });
+
+      const text = lines.join('\n').trim();
+      if (navigator.share && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+        try { await navigator.share({ title: `${store.shortName} List`, text }); showToast('Shared checklist!'); return; } catch (e) {}
+      }
+      if (await copyTextFallback(text)) showToast('Copied checklist to clipboard!');
+    });
+
+    // Import Modal
+    const importModal = document.getElementById('importModal');
+    const importTextarea = document.getElementById('importTextarea');
+    document.getElementById('openImportModalBtn').addEventListener('click', () => {
+      importModal.classList.remove('hidden'); importModal.classList.add('flex'); importTextarea.focus();
+    });
+    function closeImportModal() { importModal.classList.add('hidden'); importModal.classList.remove('flex'); }
+    document.getElementById('closeImportModalBtn').addEventListener('click', closeImportModal);
+    importModal.addEventListener('click', (e) => { if (e.target === importModal) closeImportModal(); });
+
+    document.getElementById('fileUploadInput').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => { importTextarea.value = String(ev.target.result || ''); showToast(`Loaded "${file.name}"`); };
+      reader.readAsText(file); e.target.value = '';
+    });
+
+    function processImport(mode) {
+      const parsed = parseRawListText(importTextarea.value);
+      if (!parsed.length) { showToast('Paste at least one item first'); return; }
+      state.items = mode === 'replace' ? parsed : [...state.items, ...parsed];
+      saveState(); importTextarea.value = ''; closeImportModal();
+      showToast(`Sorted ${parsed.length} items for both clubs!`);
+      renderAll();
+    }
+    document.getElementById('replaceImportBtn').addEventListener('click', () => processImport('replace'));
+    document.getElementById('appendImportBtn').addEventListener('click', () => processImport('append'));
+
+    // Initial Render
+    renderAll();
+  </script>
+</body>
+</html>
