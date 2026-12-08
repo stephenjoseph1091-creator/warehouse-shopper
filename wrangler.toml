@@ -18,5 +18,5 @@ pages_build_output_dir = "."
 #        npx wrangler pages secret put FAMILY_SYNC_KEY --project-name=aislelooper
 [[kv_namespaces]]
 binding = "AISLELOOPER_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
-preview_id = "REPLACE_WITH_YOUR_PREVIEW_KV_NAMESPACE_ID"
+id = "a5dbd79ee9f94587a2437f80de7cea04"
+preview_id = "a5dbd79ee9f94587a2437f80de7cea04"
