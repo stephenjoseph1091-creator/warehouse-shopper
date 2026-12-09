@@ -11,13 +11,13 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="180x180" href="./apple-touch-icon.png" />
-  <title>AisleLooper — Costco Southlake vs. Sam's Club Keller</title>
+  <title>AisleLooper — Costco Smart Shopping Assistant</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body data-store="costco">
+<body data-view="draft">
 
   <!-- ===================================================================== -->
-  <!-- SINGLE STICKY HEADER (Warm Glass in Compare/Plan · Charcoal in Shop)  -->
+  <!-- SINGLE STICKY HEADER (Warm Glass in Draft/Layout/Catalog · Dark Shop) -->
   <!-- ===================================================================== -->
   <header id="appHeader" class="app-header safe-header">
     <!-- Standard Header Row (Hidden in Shop Mode) -->
@@ -33,81 +33,61 @@
         </div>
 
         <div class="brand-text">
-          <!-- Compare View Brand Title -->
-          <div id="headerBrandTitleWrap" class="brand-title-row">
+          <div class="brand-title-row">
             <h1 id="headerTitle" class="brand-title">AisleLooper</h1>
-            <span id="headerStoreBadge" class="brand-badge">Southlake &amp; Keller</span>
+            <span id="headerStoreBadge" class="brand-badge">Southlake #669</span>
           </div>
-
-          <!-- Plan Mode Clickable Store Switcher Pill (Right in Header) -->
-          <div id="headerStoreSwitchWrap" class="brand-title-row hidden">
-            <button id="headerStoreSwitchBtn" type="button" class="header-store-pill" title="Switch active warehouse (preserves checkmarks)">
-              <span id="headerStoreSwitchName">Costco Southlake</span>
-              <span class="header-store-swap" aria-hidden="true">⇄</span>
-            </button>
-            <span id="headerStoreCodeBadge" class="brand-badge">#669</span>
-          </div>
-
-          <p id="headerSubtitle" class="brand-sub">
-            Compare Costco Southlake (#669) vs. Sam's Club Keller (201 Golden Triangle Blvd)
-          </p>
+          <p id="headerSubtitle" class="brand-sub">Costco Smart Shopping Assistant</p>
         </div>
       </div>
 
       <div class="header-actions">
-        <!-- Ambient Family Sync Status Pill -->
-        <button id="syncStatusBtn" type="button" class="sync-pill is-unpaired" aria-label="Family sync status">
+        <!-- Ambient Family Sync Pill -->
+        <button id="syncStatusBtn" type="button" class="sync-pill is-unpaired" aria-label="Family Sync status">
           <span id="syncStatusDot" class="sync-dot" aria-hidden="true"></span>
           <span id="syncStatusLabel" class="sync-pill-label">Pair Phone</span>
           <span id="syncPendingBadge" class="sync-pending-badge hidden" aria-hidden="true">•</span>
         </button>
 
-        <!-- Share & Sync Sheet Trigger -->
-        <button id="shareListBtn" type="button" class="btn btn-secondary btn-icon-only" aria-label="Family Sync and Share options">
-          <svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 12v7a2 2 0 002 2h12a2 2 0 002-2v-7M16 6l-4-4-4 4M12 2v13" />
-          </svg>
-          <span class="hide-sm">Share</span>
-        </button>
-
-        <!-- Primary Add/Paste CTA (Hidden when list is empty so Hero is the ONE entry point) -->
-        <button id="openImportModalBtn" type="button" class="btn btn-primary">
-          <span aria-hidden="true">＋</span>
-          <span>Add</span><span class="hide-xs"> / Paste</span>
+        <!-- On-Device Receipt & Barcode Scanner Trigger -->
+        <button id="openScannerBtn" type="button" class="btn btn-primary btn-scan">
+          <span aria-hidden="true">🧾</span>
+          <span>Scan</span>
         </button>
       </div>
     </div>
 
-    <!-- Slim Sticky Sub-Bar (Plan & Map Mode Only) -->
-    <div id="storeSwitcherBar" class="switcher-bar hidden">
-      <div class="switcher-inner">
-        <button id="backToCompareBtn" type="button" class="pill-btn">← Compare</button>
-
-        <div class="segmented" role="group" aria-label="App Mode">
-          <button id="appModePlanBtn" type="button" class="seg-btn is-active">Plan</button>
-          <button id="appModeShopBtn" type="button" class="seg-btn">Shop</button>
-        </div>
-      </div>
-
-      <!-- Mobile Plan Tabs (< 1024px) -->
-      <div id="mobilePlanTabs" class="mobile-plan-tabs">
-        <button id="tabMapBtn" type="button" class="tab-btn is-active">Floor Plan</button>
-        <button id="tabChecklistBtn" type="button" class="tab-btn">
-          <span>Checklist</span>
-          <span id="mobileChecklistBadge" class="tab-badge tabular">0/0</span>
+    <!-- Clean 4-Tab Segmented Navigation Bar (Hidden in Shop Mode) -->
+    <nav id="mainTabBar" class="main-tab-bar" aria-label="Primary navigation">
+      <div class="main-tab-inner" role="tablist">
+        <button id="tabDraftBtn" type="button" role="tab" aria-selected="true" data-view="draft" class="nav-tab-btn is-active">
+          <span class="nav-tab-ico" aria-hidden="true">📝</span>
+          <span class="nav-tab-lbl">Draft</span>
+          <span id="tabDraftBadge" class="nav-tab-badge tabular hidden">0</span>
+        </button>
+        <button id="tabShopBtn" type="button" role="tab" aria-selected="false" data-view="shop" class="nav-tab-btn">
+          <span class="nav-tab-ico" aria-hidden="true">🛒</span>
+          <span class="nav-tab-lbl">Shop</span>
+          <span id="tabShopBadge" class="nav-tab-badge tabular hidden">0/0</span>
+        </button>
+        <button id="tabLayoutBtn" type="button" role="tab" aria-selected="false" data-view="layout" class="nav-tab-btn">
+          <span class="nav-tab-ico" aria-hidden="true">🗺️</span>
+          <span class="nav-tab-lbl">Layout</span>
+        </button>
+        <button id="tabCatalogBtn" type="button" role="tab" aria-selected="false" data-view="catalog" class="nav-tab-btn">
+          <span class="nav-tab-ico" aria-hidden="true">📦</span>
+          <span class="nav-tab-lbl">Catalog</span>
+          <span id="tabCatalogBadge" class="nav-tab-badge tabular hidden">0</span>
         </button>
       </div>
-    </div>
+    </nav>
 
-    <!-- Ultra-Compact Warm Charcoal Shop Mode Top HUD (Visible ONLY in Shop Mode) -->
-    <div id="shopModeHud" class="shop-hud hidden">
+    <!-- Warm Charcoal OLED-Friendly Shop Mode Top HUD (Visible ONLY in Shop Mode) -->
+    <div id="shopModeHud" class="shop-hud hidden" aria-label="In-store shopping progress">
       <div class="shop-hud-top">
         <div class="shop-hud-left">
-          <button id="shopHudStoreChip" type="button" class="shop-store-chip" title="Switch store (preserves checkmarks)">
-            <span id="shopHudStoreName">Costco</span>
-            <span aria-hidden="true">⇄</span>
-          </button>
-          <button id="shopHudSyncBtn" type="button" class="hud-sync-btn hidden" aria-label="Family sync status">
+          <span id="shopHudStoreChip" class="shop-store-chip">Costco Southlake</span>
+          <button id="shopHudSyncBtn" type="button" class="hud-sync-btn hidden" aria-label="Family Sync status">
             <span id="shopHudSyncDot" class="sync-dot" aria-hidden="true"></span>
           </button>
           <span id="hudProgressText" class="shop-hud-progress-text tabular">0 / 0</span>
@@ -121,362 +101,248 @@
         <div id="hudProgressBar" class="hud-progress-fill" style="width: 0%"></div>
       </div>
       <div class="shop-hud-bottom">
-        <div id="hudStopsSummary" class="shop-hud-stops tabular">0 stops left &bull; ~0 ft</div>
-        <span id="hudRouteModeTag" class="shop-hud-mode-tag">⚡ Fastest</span>
+        <div id="hudStopsSummary" class="shop-hud-stops tabular">0 stops left</div>
+        <span id="hudLoopTag" class="shop-hud-mode-tag">Southlake #669 Loop</span>
       </div>
     </div>
   </header>
 
   <!-- ===================================================================== -->
-  <!-- NON-DESTRUCTIVE SHARED LINK BANNER (#list= / #layout=)                -->
+  <!-- VIEW 1: WEEKLY DRAFT & SMART SEARCH (Default View)                    -->
   <!-- ===================================================================== -->
-  <div id="sharedImportBanner" class="shared-banner hidden" role="region" aria-label="Shared data ready">
-    <div class="shared-banner-inner">
-      <div id="sharedImportText" class="shared-banner-text">Shared link ready</div>
-      <div id="sharedImportActions" class="shared-banner-actions"></div>
-    </div>
-  </div>
+  <main id="draftView" class="view-main safe-main" aria-label="Weekly Draft">
+    <div class="view-container">
 
-  <!-- ===================================================================== -->
-  <!-- STEP 1: COMPARE VIEW (Empty Paste-First Hero OR Populated Compare)    -->
-  <!-- ===================================================================== -->
-  <main id="compareView" class="compare-main safe-main">
+      <!-- Instant Smart Search / Quick-Add Card -->
+      <section class="card-panel search-card" aria-label="Smart item search and quick add">
+        <div class="search-field-wrap">
+          <form id="smartSearchForm" class="smart-search-form" autocomplete="off">
+            <div class="search-input-shell">
+              <input
+                id="smartSearchInput"
+                type="text"
+                class="text-input smart-search-input"
+                placeholder="Add item or search history (e.g., mineral, butter)..."
+                autocomplete="off"
+                aria-label="Add item or search history"
+                aria-controls="autocompleteList"
+                aria-expanded="false"
+                aria-autocomplete="list"
+              />
+              <button id="smartSearchClearBtn" type="button" class="search-clear-btn hidden" aria-label="Clear search">✕</button>
+            </div>
+            <button id="smartSearchAddBtn" type="submit" class="btn btn-primary smart-add-btn">+ Add</button>
+          </form>
 
-    <!-- A. PASTE-FIRST EMPTY START HERO (Visible ONLY when state.items is empty) -->
-    <section id="emptyStartHero" class="empty-hero hidden" aria-label="Start your weekly grocery list">
-      <div class="empty-hero-copy">
-        <h2 class="empty-hero-title">Drop your grocery list.</h2>
-        <p class="empty-hero-sub">
-          Paste straight from Apple Notes or iMessage &mdash; AisleLooper compares Costco Southlake &amp; Sam's Club Keller, then maps your fastest loop.
-        </p>
-      </div>
+          <!-- Live History-Aware Autocomplete Dropdown (up to 8 rows) -->
+          <div id="autocompleteList" class="autocomplete-dropdown hidden" role="listbox" aria-label="Matching household items and Costco staples"></div>
+        </div>
 
-      <div id="inlinePasteCard" class="inline-paste-card">
-        <div class="paste-card-bar">
-          <span class="paste-card-label">Weekly Grocery List</span>
-          <button id="emptyClipboardBtn" type="button" class="clipboard-btn">
+        <!-- Compact 3-Button Ingestion Strip -->
+        <div class="quick-action-strip">
+          <button id="actionScanReceiptBtn" type="button" class="action-chip-btn">
+            <span aria-hidden="true">🧾</span>
+            <span>Scan Receipt</span>
+          </button>
+          <button id="actionScanBarcodeBtn" type="button" class="action-chip-btn">
+            <span aria-hidden="true">📷</span>
+            <span>Barcode</span>
+          </button>
+          <button id="actionPasteNotesBtn" type="button" class="action-chip-btn">
             <span aria-hidden="true">📋</span>
-            <span>Paste from Clipboard</span>
+            <span>Paste Notes</span>
           </button>
         </div>
-
-        <textarea
-          id="emptyPasteTextarea"
-          rows="6"
-          class="empty-paste-textarea"
-          placeholder="2x Chocolate milk&#10;Raspberries&#10;Bagels (plain, not pretzel)&#10;Poppi"
-          aria-label="Paste your grocery list"
-        ></textarea>
-
-        <button id="emptyCompareBtn" type="button" class="btn btn-ink empty-compare-cta">
-          <span>Compare Clubs</span>
-          <span aria-hidden="true">→</span>
-        </button>
-      </div>
-
-      <div class="empty-secondary-row">
-        <label class="quiet-link-btn">
-          <span>Upload .txt file</span>
-          <input id="emptyFileUploadInput" type="file" accept=".txt,text/plain" class="hidden" />
-        </label>
-        <span class="quiet-sep" aria-hidden="true">&middot;</span>
-        <button id="emptyLoadDemoBtn" type="button" class="quiet-link-btn">Load 15-item demo list</button>
-      </div>
-
-      <div id="emptyPairHint" class="empty-pair-hint">
-        <span>Shopping with your spouse?</span>
-        <button id="emptyOpenSyncBtn" type="button" class="quiet-link-accent">Pair phones →</button>
-      </div>
-    </section>
-
-    <!-- B. POPULATED COMPARE VIEW (Visible ONLY when state.items.length > 0) -->
-    <div id="comparePopulated" class="compare-populated hidden">
-
-      <!-- Unified Savings Verdict Banner (Verdict + Top Price Drivers + Footnote) -->
-      <section id="verdictBanner" class="verdict-banner" aria-label="Store savings summary">
-        <div id="priceDiffBadge" class="verdict-headline">Calculating...</div>
-        <div id="compareDriversLine" class="verdict-drivers hidden"></div>
-        <div id="compareFootnote" class="verdict-footnote hidden"></div>
       </section>
 
-      <!-- Side-by-Side 2-Column Scorecard Grid (Even on 375px iPhone!) -->
-      <div class="compare-cards-grid">
-        <!-- Costco Southlake #669 -->
-        <article id="costcoClubCard" class="club-card club-card-costco">
-          <div class="club-card-accent accent-costco" aria-hidden="true"></div>
-          <div class="club-card-inner">
-            <div class="club-card-top">
-              <div class="club-name-block">
-                <div class="club-title-row">
-                  <h3 class="club-title">Costco Southlake</h3>
-                  <span class="club-code-tag">#669</span>
-                </div>
-                <p class="club-addr">2601 E State Hwy 114, Southlake</p>
+      <!-- First-Run Welcome Card (Visible ONLY when catalog & active_list are both empty) -->
+      <section id="welcomeCard" class="card-panel welcome-card hidden" aria-label="Welcome to AisleLooper">
+        <div class="welcome-eyebrow">Costco Southlake #669</div>
+        <h2 class="welcome-title">Your Costco assistant learns automatically.</h2>
+        <p class="welcome-sub">
+          Scan a receipt, paste your Apple Notes list, or start with 10 Southlake essentials. Everything stays offline-first on your phone and syncs privately with your spouse.
+        </p>
+        <div class="welcome-actions">
+          <button id="welcomeScanReceiptBtn" type="button" class="btn btn-ink btn-full">
+            <span aria-hidden="true">🧾</span>
+            <span>Scan / Paste Receipt</span>
+          </button>
+          <button id="welcomePasteNotesBtn" type="button" class="btn btn-secondary btn-full">
+            <span aria-hidden="true">📋</span>
+            <span>Paste Weekly List</span>
+          </button>
+          <button id="welcomeSeedStaplesBtn" type="button" class="btn btn-terracotta-soft btn-full">
+            <span aria-hidden="true">✨</span>
+            <span>Seed 10 Southlake Staples</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Running Low Soon? Compact Suggestion Bar (Visible when dueSoonSkus exist) -->
+      <section id="dueSoonCard" class="due-soon-strip hidden" aria-label="Items running low soon">
+        <div class="due-soon-head">
+          <span class="due-soon-title">Running low soon?</span>
+          <span class="due-soon-hint">Tap to add to this trip</span>
+        </div>
+        <div id="dueSoonChips" class="due-soon-chips"></div>
+      </section>
+
+      <!-- Weekly Draft Sections (Visible once user has catalog OR active items) -->
+      <div id="draftSectionsWrap" class="draft-sections hidden">
+
+        <!-- Section A: Routine Staples -->
+        <section id="routineSectionCard" class="card-panel draft-group-card" aria-label="Routine Staples">
+          <div class="draft-card-head">
+            <div class="draft-card-title-wrap">
+              <div class="draft-card-title-row">
+                <h2 class="draft-card-title">📌 Routine Staples</h2>
+                <span id="routineCountBadge" class="count-pill tabular">0</span>
               </div>
-              <span id="costcoBestValueBadge" class="best-value-badge hidden">Best Value</span>
+              <p class="draft-card-caption">Check the fridge &mdash; tap ✕ for anything still in stock</p>
             </div>
-
-            <div class="club-metrics">
-              <div class="club-total-lbl">EST. TOTAL</div>
-              <div id="compareCostcoTotal" class="club-total-val tabular">$0.00</div>
-              <span id="compareCostcoAvail" class="avail-badge">0 / 0 avail</span>
-            </div>
-
-            <button id="shopCostcoBtn" type="button" class="btn btn-costco shop-cta-btn">
-              <span>Shop Loop</span>
-              <span aria-hidden="true">→</span>
-            </button>
           </div>
-        </article>
+          <div id="routineList" class="draft-item-list"></div>
+        </section>
 
-        <!-- Sam's Club Keller -->
-        <article id="samsClubCard" class="club-card club-card-sams">
-          <div class="club-card-accent accent-sams" aria-hidden="true"></div>
-          <div class="club-card-inner">
-            <div class="club-card-top">
-              <div class="club-name-block">
-                <div class="club-title-row">
-                  <h3 class="club-title">Sam's Club Keller</h3>
-                  <span class="club-code-tag">Keller</span>
-                </div>
-                <p class="club-addr">201 Golden Triangle Blvd, Keller</p>
+        <!-- Section B: Ad-Hoc / This Trip -->
+        <section id="adHocSectionCard" class="card-panel draft-group-card" aria-label="Ad-Hoc items for this trip">
+          <div class="draft-card-head">
+            <div class="draft-card-title-wrap">
+              <div class="draft-card-title-row">
+                <h2 class="draft-card-title">✨ Ad-Hoc / This Trip</h2>
+                <span id="adHocCountBadge" class="count-pill tabular">0</span>
               </div>
-              <span id="samsBestValueBadge" class="best-value-badge hidden">Best Value</span>
+              <p class="draft-card-caption">One-off items &mdash; tap 📌 to promote any item to your weekly routine</p>
             </div>
-
-            <div class="club-metrics">
-              <div class="club-total-lbl">EST. TOTAL</div>
-              <div id="compareSamsTotal" class="club-total-val tabular">$0.00</div>
-              <span id="compareSamsAvail" class="avail-badge">0 / 0 avail</span>
-            </div>
-
-            <button id="shopSamsBtn" type="button" class="btn btn-sams shop-cta-btn">
-              <span>Shop Loop</span>
-              <span aria-hidden="true">→</span>
-            </button>
+            <button id="clearAdHocBtn" type="button" class="quiet-link-btn hidden">Clear</button>
           </div>
-        </article>
-      </div>
+          <div id="adHocList" class="draft-item-list"></div>
+        </section>
 
-      <!-- Step-1 Inline "Needs Zone" Quick-Triage Strip -->
-      <section id="compareTriageStrip" class="triage-strip hidden" aria-label="Assign zones for unrecognized items">
-        <div class="triage-header">
-          <div>
-            <div id="compareTriageCount" class="triage-title">⚠️ Needs Zone (1)</div>
-            <div class="triage-sub">Tap a zone once to remember it for both Costco &amp; Sam's Club.</div>
+        <!-- Primary Launch CTA to Shop Mode -->
+        <div id="launchShopWrap" class="launch-shop-wrap hidden">
+          <button id="startShopLoopBtn" type="button" class="btn btn-terracotta launch-shop-btn">
+            <span id="startShopLoopLabel">Start Shopping Loop</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <div class="draft-footer-meta">
+            <span id="draftEstSummary" class="tabular">Est. $0.00</span>
+            <span aria-hidden="true">&middot;</span>
+            <button id="draftResetListBtn" type="button" class="quiet-link-btn">Clear Active List</button>
           </div>
         </div>
-        <div id="compareTriageList" class="triage-list"></div>
-      </section>
 
-      <!-- Item-by-Item Price & Availability Comparison Table -->
-      <section class="card-panel">
-        <div class="panel-head">
-          <div>
-            <h3 id="compareTableHeading" class="panel-title">Items &amp; Prices</h3>
-            <p class="panel-sub">Tap any price to edit or mark N/A (<span class="saved-dot"></span> = saved override).</p>
-          </div>
-        </div>
-        <div class="table-scroll">
-          <table class="compare-table">
-            <thead>
-              <tr>
-                <th>Item &amp; Notes</th>
-                <th class="col-price col-costco-hdr">Costco</th>
-                <th class="col-price col-sams-hdr">Sam's Club</th>
-              </tr>
-            </thead>
-            <tbody id="compareTableBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Quiet Compare Footer Links -->
-      <div class="compare-footer-links">
-        <button id="compareClearListBtn" type="button" class="quiet-link-btn">Clear List</button>
-        <span class="quiet-sep" aria-hidden="true">&middot;</span>
-        <button id="compareRestoreSampleBtn" type="button" class="quiet-link-btn">Load Demo List</button>
       </div>
     </div>
   </main>
 
   <!-- ===================================================================== -->
-  <!-- STEP 2: ACTIVE STORE MAP & OPTIMIZED CHECKLIST VIEW                   -->
+  <!-- VIEW 2: SHOP MODE (In-Store Walk-Order Execution)                     -->
   <!-- ===================================================================== -->
-  <div id="storeView" class="store-view hidden">
-    <main id="mainWorkspace" class="workspace-main safe-main">
-      <div id="workspaceGrid" class="workspace-grid">
+  <main id="shopView" class="view-main safe-main hidden" aria-label="Shop Mode">
+    <div class="view-container shop-container">
 
-        <!-- LEFT COLUMN: Architectural Store Floor Plan -->
-        <section id="mapSection" class="section-card">
-          <!-- Slim Mini-Map Header (Shop Mode Only) -->
-          <div id="shopMiniMapHead" class="shop-minimap-head hidden">
-            <span id="shopMiniMapTitle" class="shop-minimap-title">Floor Plan</span>
-            <div class="shop-minimap-actions">
-              <button id="shopMovePinBtn" type="button" class="calibrate-btn">📍 Move Pin</button>
-              <button id="shopCloseMiniMapBtn" type="button" class="btn btn-secondary btn-sm">Hide</button>
-            </div>
-          </div>
-
-          <!-- Decluttered 1-Bar Map Toolbar + Collapsible Map Tools Drawer (Plan Mode Only) -->
-          <div id="mapToolbar" class="map-toolbar">
-            <div class="map-toolbar-primary">
-              <div class="map-stats-group">
-                <span id="routeStatsPill" class="stats-pill tabular">0 stops &bull; ~0 ft</span>
-                <span id="activeMirrorTag" class="active-opt-tag hidden">Mirrored</span>
-                <span id="activeScanGoTag" class="active-opt-tag hidden">Scan &amp; Go</span>
-              </div>
-
-              <div class="map-primary-controls">
-                <div class="segmented segmented-compact" role="group" aria-label="Route Mode">
-                  <button id="routeFastestBtn" type="button" class="seg-btn is-active">⚡ Fastest</button>
-                  <button id="routePhysicsBtn" type="button" class="seg-btn">🛒 Physics</button>
-                </div>
-                <button id="mapToolsToggleBtn" type="button" class="tools-toggle-btn" aria-expanded="false" aria-controls="mapToolsDrawer">
-                  <span aria-hidden="true">⚙</span>
-                  <span class="tools-btn-text"><span class="hide-map-word">Map </span>Tools</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Cart Physics Explanation Caption (Visible when Cart Physics is ON) -->
-            <p id="cartPhysicsCaption" class="physics-caption hidden">
-              🛒 <strong>Cart Physics ON:</strong> Heavy base items first, cold &amp; refrigerated stops last (may add slight backtracking).
-            </p>
-
-            <!-- Collapsible Warm-Tinted Map Tools Drawer -->
-            <div id="mapToolsDrawer" class="map-tools-drawer hidden">
-              <div class="tools-drawer-row">
-                <div class="segmented segmented-compact" role="group" aria-label="Pin visibility">
-                  <button id="pinsAllBtn" type="button" class="seg-btn is-active">All Pins</button>
-                  <button id="pinsActiveBtn" type="button" class="seg-btn">Active Only</button>
-                </div>
-                <button id="calibrateMapBtn" type="button" class="calibrate-btn">📍 Calibrate Pins</button>
-              </div>
-
-              <div id="samsMapControls" class="tools-drawer-row hidden">
-                <button id="samsMirrorBtn" type="button" class="sams-option-pill">⇄ Mirror Map</button>
-                <button id="samsScanAndGoBtn" type="button" class="sams-option-pill">📱 Scan &amp; Go Exit</button>
-              </div>
-
-              <div class="tools-drawer-row tools-drawer-foot">
-                <button id="shareLayoutBtn" type="button" class="btn btn-secondary btn-sm">🔗 Share Layout</button>
-                <button id="resetMapBtn" type="button" class="btn btn-secondary btn-sm">Reset Map</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Inline Calibrate Mode Banner (Shown in Plan or Shop Mode when Calibrating) -->
-          <div id="calibBanner" class="calib-banner hidden">
-            <span id="calibBannerText">Calibrate Mode: Drag any pin, or tap a pin then tap its new spot.</span>
-            <div class="calib-banner-actions">
-              <button id="calibUndoBtn" type="button" class="btn btn-secondary btn-sm hidden">↩ Undo Move</button>
-              <button id="calibCancelPinBtn" type="button" class="btn btn-secondary btn-sm hidden">Cancel Pin</button>
-              <button id="calibDoneBtn" type="button" class="btn btn-primary btn-sm">Done</button>
-            </div>
-          </div>
-
-          <!-- Floor Plan Viewport (True 16:11 Aspect Ratio — Zero Distortion) -->
-          <div id="mapCanvas" class="map-canvas">
-            <div id="floorplanSvgHost" class="map-layer-svg"></div>
-            <svg id="routeOverlaySvg" viewBox="0 0 1000 688" preserveAspectRatio="xMidYMid meet" class="map-layer-route">
-              <defs>
-                <marker id="routeArrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path id="routeArrowPath" d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#0B559C" />
-                </marker>
-              </defs>
-              <g id="routeLinesGroup"></g>
-            </svg>
-            <div id="pinsLayer" class="map-layer-pins"></div>
-          </div>
-
-          <!-- Compact Map Legend (Plan Mode Only) -->
-          <div id="mapFooter" class="map-footer">
-            <div class="map-legend">
-              <span class="legend-item"><span class="swatch swatch-cold"></span> Cold / Frozen</span>
-              <span class="legend-item"><span class="swatch swatch-ambient"></span> Ambient</span>
-              <span class="legend-item"><span class="swatch-dot swatch-next">1</span> Next Stop</span>
-              <span class="legend-item"><span class="swatch-dot swatch-done">✓</span> Done</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- RIGHT COLUMN: Budget Bar + Route-Ordered Shopping Checklist -->
-        <section id="checklistSection" class="section-card mobile-hide-plan">
-          <!-- Budget Bar (Plan Mode Only; Shop Mode uses Top HUD) -->
-          <div id="budgetBar" class="budget-bar">
-            <div class="budget-grid tabular">
-              <div class="budget-col">
-                <div class="budget-lbl">EST. CHECKOUT</div>
-                <div id="budgetEstTotal" class="budget-val">$0.00</div>
-              </div>
-              <div class="budget-col">
-                <div class="budget-lbl budget-lbl-green">IN-CART</div>
-                <div id="budgetInCart" class="budget-val budget-val-green">$0.00</div>
-              </div>
-              <div class="budget-col">
-                <div class="budget-lbl budget-lbl-sky">REMAINING</div>
-                <div id="budgetRemaining" class="budget-val budget-val-sky">$0.00</div>
-              </div>
-            </div>
-            <div class="budget-foot">
-              <span id="budgetUnpricedNote">Tap any price pill to edit or mark N/A</span>
-              <span class="budget-saved-key"><span class="saved-dot"></span> Saved</span>
-            </div>
-          </div>
-
-          <!-- Checklist Progress Header (Plan Mode Only) -->
-          <div id="planChecklistHeader">
-            <div class="checklist-head-row">
-              <div>
-                <h2 class="map-title">Route-Ordered Checklist</h2>
-                <p id="checklistOrderSubtitle" class="controls-note">Fastest walk-in to walk-out order</p>
-              </div>
-              <span id="progressPill" class="progress-pill tabular">0 / 0</span>
-            </div>
-            <div class="progress-track">
-              <div id="progressBar" class="progress-fill" style="width: 0%"></div>
-            </div>
-          </div>
-
-          <!-- Needs Zone Review Banner -->
-          <div id="needsReviewBanner" class="review-banner hidden">
-            <div class="review-banner-text">
-              <strong id="needsReviewCountText">⚠️ Needs Zone Review (1)</strong>
-              <span>Assign a zone once to teach both clubs permanently.</span>
-            </div>
-            <button id="scrollToReviewBtn" type="button" class="btn btn-sm btn-amber">Review</button>
-          </div>
-
-          <!-- Quick Add Bar (Visible in Plan Mode; Collapsible via Bottom Dock in Shop Mode) -->
-          <form id="quickAddForm" class="quick-add-form">
-            <input id="quickAddInput" type="text" class="text-input" placeholder="Quick add (e.g., 2x Eggs, Bagels (plain))..." autocomplete="off" />
-            <button type="submit" class="btn btn-primary">+ Add</button>
+      <!-- Collapsible In-Store Smart Quick-Add Bar (Toggled via Bottom Dock + Add) -->
+      <section id="shopQuickAddWrap" class="card-panel shop-quick-add-card hidden" aria-label="In-store quick add">
+        <div class="search-field-wrap">
+          <form id="shopQuickAddForm" class="smart-search-form" autocomplete="off">
+            <input
+              id="shopQuickAddInput"
+              type="text"
+              class="text-input smart-search-input"
+              placeholder="Quick add item (e.g., 2x Eggs, Poppi)..."
+              autocomplete="off"
+              aria-label="Quick add item in Shop Mode"
+            />
+            <button type="submit" class="btn btn-primary smart-add-btn">+ Add</button>
           </form>
+          <div id="shopAutocompleteList" class="autocomplete-dropdown hidden" role="listbox"></div>
+        </div>
+      </section>
 
-          <!-- Grouped Route-Ordered Checklist -->
-          <div id="checklistContainer" class="checklist-container is-plan-scroll"></div>
-
-          <!-- Checklist Footer (Plan Mode) -->
-          <div id="checklistFooter" class="checklist-footer">
-            <button id="clearChecksBtn" type="button" class="btn btn-secondary btn-sm">Clear Checkmarks</button>
-            <button id="restoreSampleBtn" type="button" class="quiet-link-btn">Load Demo List</button>
-          </div>
-        </section>
-
+      <!-- Empty Shop State -->
+      <div id="shopEmptyState" class="empty-state-box hidden">
+        <div class="empty-state-title">Your shopping list is empty.</div>
+        <p class="empty-state-sub">Head back to Draft to add items, scan a receipt, or load your routine staples.</p>
+        <button id="shopEmptyGoDraftBtn" type="button" class="btn btn-primary">📝 Go to Draft</button>
       </div>
-    </main>
-  </div>
+
+      <!-- Stop Groups (Strictly Ordered by household.section_order) -->
+      <div id="shopStopsContainer" class="checklist-container"></div>
+
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 3: CONFIGURABLE DRAG-AND-DROP WAREHOUSE LAYOUT                   -->
+  <!-- ===================================================================== -->
+  <main id="layoutView" class="view-main safe-main hidden" aria-label="Warehouse Walk-Order Layout">
+    <div class="view-container">
+      <section class="card-panel layout-card">
+        <div class="panel-head-row">
+          <div class="panel-head-text">
+            <h2 class="panel-title">🗺️ Southlake #669 Walk Order</h2>
+            <p class="panel-sub">
+              Drag the <strong>⠿</strong> handle or tap arrows to match your Costco walk loop. Shop Mode re-sorts immediately and syncs to your spouse.
+            </p>
+          </div>
+          <button id="resetLayoutOrderBtn" type="button" class="btn btn-secondary btn-sm">Reset Default</button>
+        </div>
+
+        <div id="layoutZoneList" class="layout-zone-list" role="list" aria-label="Costco warehouse zones in walk order"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 4: HOUSEHOLD SKU CATALOG & HABIT TRAINER                         -->
+  <!-- ===================================================================== -->
+  <main id="catalogView" class="view-main safe-main hidden" aria-label="Household SKU Catalog">
+    <div class="view-container">
+      <section class="card-panel catalog-toolbar-card">
+        <div class="catalog-head-row">
+          <div>
+            <h2 class="panel-title">📦 Household SKU Catalog</h2>
+            <p id="catalogSummaryMeta" class="panel-sub">0 learned items</p>
+          </div>
+          <button id="catalogAddViaScanBtn" type="button" class="btn btn-secondary btn-sm">🧾 Scan Receipt</button>
+        </div>
+
+        <input
+          id="catalogSearchInput"
+          type="search"
+          class="text-input catalog-search-input"
+          placeholder="Filter learned items, brands, or sections..."
+          autocomplete="off"
+          aria-label="Filter catalog items"
+        />
+
+        <div id="catalogFilterBar" class="filter-pills-row" role="group" aria-label="Filter catalog">
+          <button type="button" data-filter="all" class="filter-pill is-active">All</button>
+          <button type="button" data-filter="routine" class="filter-pill">📌 Routine</button>
+          <button type="button" data-filter="due" class="filter-pill">🔥 Due Now</button>
+          <button type="button" data-filter="brand" class="filter-pill">🏷️ Brand Locked</button>
+        </div>
+      </section>
+
+      <div id="catalogEmptyState" class="empty-state-box hidden">
+        <div class="empty-state-title">No learned SKUs yet.</div>
+        <p class="empty-state-sub">Scan a Costco receipt, scan a barcode, or pin items from your Draft to train your household catalog.</p>
+        <div class="empty-state-actions">
+          <button id="catalogEmptyScanBtn" type="button" class="btn btn-primary btn-sm">🧾 Scan Receipt</button>
+          <button id="catalogEmptySeedBtn" type="button" class="btn btn-secondary btn-sm">✨ Seed 10 Staples</button>
+        </div>
+      </div>
+
+      <div id="catalogList" class="catalog-list"></div>
+    </div>
+  </main>
 
   <!-- ===================================================================== -->
   <!-- SHOP MODE FIXED BOTTOM THUMB DOCK (Warm Charcoal Translucent Glass)   -->
   <!-- ===================================================================== -->
   <nav id="shopBottomDock" class="shop-bottom-dock hidden" aria-label="In-store quick controls">
     <div class="shop-dock-inner">
-      <button id="dockMapBtn" type="button" class="dock-btn">
-        <span class="dock-ico" aria-hidden="true">🗺️</span>
-        <span id="dockMapLabel">Map</span>
-      </button>
       <button id="dockAddBtn" type="button" class="dock-btn">
         <span class="dock-ico" aria-hidden="true">＋</span>
         <span>Add</span>
@@ -485,24 +351,159 @@
         <span class="dock-ico" aria-hidden="true">✓</span>
         <span id="dockHideDoneLabel">Hide Done</span>
       </button>
-      <button id="dockPlanBtn" type="button" class="dock-btn">
-        <span class="dock-ico" aria-hidden="true">📋</span>
-        <span>Plan</span>
+      <button id="dockFinishTripBtn" type="button" class="dock-btn dock-btn-finish">
+        <span class="dock-ico" aria-hidden="true">✅</span>
+        <span>Finish Trip</span>
+      </button>
+      <button id="dockDraftBtn" type="button" class="dock-btn">
+        <span class="dock-ico" aria-hidden="true">📝</span>
+        <span>Draft</span>
       </button>
     </div>
   </nav>
 
   <!-- ===================================================================== -->
-  <!-- PASTE / UPLOAD WEEKLY LIST MODAL (Top-Anchored for iOS Keyboard)      -->
+  <!-- MODAL 1: ON-DEVICE RECEIPT & BARCODE SCANNER                          -->
   <!-- ===================================================================== -->
-  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+  <div id="scannerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="scannerModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="scannerModalTitle" class="modal-title">Receipt &amp; Barcode Scanner</h3>
+          <p class="modal-sub">Learn Costco items once &mdash; auto-route forever</p>
+        </div>
+        <button id="closeScannerModalBtn" type="button" class="modal-close-btn" aria-label="Close scanner">
+          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Privacy Assurance Banner -->
+        <div class="privacy-banner" role="note">
+          <span aria-hidden="true">🔒</span>
+          <span><strong>100% On-Device</strong> &mdash; receipts &amp; camera stay strictly on your iPhone.</span>
+        </div>
+
+        <!-- Scanner Mode Segmented Switch -->
+        <div class="segmented scanner-mode-tabs" role="tablist">
+          <button id="scannerTabReceipt" type="button" role="tab" aria-selected="true" class="seg-btn is-active">🧾 Receipt</button>
+          <button id="scannerTabBarcode" type="button" role="tab" aria-selected="false" class="seg-btn">📷 Barcode</button>
+        </div>
+
+        <!-- TAB A: RECEIPT SCANNER & LEARN-ONCE CACHE -->
+        <div id="scannerReceiptPanel" class="scanner-panel">
+          <!-- Step 1: Receipt Input -->
+          <div id="receiptInputStep" class="scanner-step">
+            <div class="modal-paste-bar">
+              <button id="pasteReceiptClipboardBtn" type="button" class="clipboard-btn">
+                <span aria-hidden="true">📋</span>
+                <span>Paste Receipt Text</span>
+              </button>
+              <label class="btn btn-secondary btn-sm">
+                <span aria-hidden="true">📸</span>
+                <span>Receipt Photo</span>
+                <input id="receiptPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
+              </label>
+            </div>
+
+            <!-- Local-Only Photo Preview + iOS Live Text Tip -->
+            <div id="receiptPhotoPreviewWrap" class="photo-preview-card hidden">
+              <img id="receiptPhotoPreviewImg" class="photo-preview-img" alt="Local receipt preview" />
+              <div class="photo-preview-tip">
+                <strong>On-Device iOS Live Text Tip:</strong> Open this photo in iPhone Photos, tap the Live Text icon to copy all text, then tap <strong>Paste Receipt Text</strong> above. Your image never leaves your phone.
+              </div>
+            </div>
+
+            <textarea
+              id="receiptTextarea"
+              rows="7"
+              class="import-textarea receipt-mono-input"
+              placeholder="Paste Costco digital receipt or iPhone Live Text here...&#10;&#10;Example:&#10;03/15/2026&#10;E 1142843 KS ORG BTR 4LB 13.99&#10;E 1294851 GRILLOS PKLS 6.99&#10;E 204918200248 ORG CHKN BRST 2.48 LB 24.87"
+            ></textarea>
+
+            <div class="scanner-input-footer">
+              <button id="loadSampleReceiptBtn" type="button" class="quiet-link-btn">Try sample Southlake receipt</button>
+              <button id="parseReceiptBtn" type="button" class="btn btn-ink">Parse Receipt →</button>
+            </div>
+          </div>
+
+          <!-- Step 2: Parsed Receipt & Learn-Once Review -->
+          <div id="receiptResultsStep" class="scanner-step hidden">
+            <div class="receipt-meta-bar">
+              <div class="form-field receipt-date-field">
+                <label for="receiptDateInput" class="field-label">Purchase Date</label>
+                <input id="receiptDateInput" type="date" class="text-input date-input" />
+              </div>
+              <button id="receiptBackToInputBtn" type="button" class="btn btn-secondary btn-sm">← Edit Text</button>
+            </div>
+
+            <!-- Auto-Matched Known SKUs Summary -->
+            <div id="receiptMatchedSummary" class="receipt-matched-box hidden"></div>
+
+            <!-- Learn-Once Confirmation Cards for Unseen SKUs -->
+            <div id="receiptLearnWrap" class="receipt-learn-wrap">
+              <div class="receipt-learn-head">
+                <strong id="receiptLearnTitle">New Items to Learn Once</strong>
+                <span class="receipt-learn-sub">Confirm clean name &amp; Southlake section</span>
+              </div>
+              <div id="receiptLearnList" class="receipt-learn-list"></div>
+            </div>
+
+            <div class="modal-actions modal-actions-stack">
+              <button id="saveReceiptBtn" type="button" class="btn btn-terracotta">Save &amp; Log Receipt</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB B: LIVE CAMERA & MANUAL BARCODE LOOKUP -->
+        <div id="scannerBarcodePanel" class="scanner-panel hidden">
+          <div class="camera-box">
+            <div class="camera-controls-row">
+              <button id="startCameraScanBtn" type="button" class="btn btn-secondary btn-sm">
+                <span aria-hidden="true">📷</span>
+                <span>Start Camera Scanner</span>
+              </button>
+              <button id="stopCameraScanBtn" type="button" class="btn btn-secondary btn-sm hidden">Stop Camera</button>
+            </div>
+            <video id="barcodeVideo" class="barcode-video hidden" playsinline muted></video>
+            <p id="barcodeCameraStatus" class="camera-status-text">
+              Scan a UPC / variable-weight meat barcode with your camera, or type the barcode / Costco item # below.
+            </p>
+          </div>
+
+          <form id="manualBarcodeForm" class="smart-search-form" autocomplete="off">
+            <input
+              id="manualBarcodeInput"
+              type="text"
+              inputmode="numeric"
+              class="text-input"
+              placeholder="Barcode or Costco Item # (e.g., 1142843)"
+              autocomplete="off"
+              aria-label="Barcode or Costco item number"
+            />
+            <button id="lookupBarcodeBtn" type="submit" class="btn btn-primary">Look Up</button>
+          </form>
+
+          <!-- Barcode Lookup Result (Known SKU OR Learn-Once Lock-In Form) -->
+          <div id="barcodeResultWrap" class="barcode-result-wrap hidden"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 2: PASTE APPLE NOTES / UPLOAD .TXT LIST                         -->
+  <!-- ===================================================================== -->
+  <div id="pasteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pasteModalTitle">
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <h3 id="importModalTitle" class="modal-title">Add or Replace Weekly List</h3>
-          <p class="modal-sub">Extracts quantities (<code>2x milk</code>), fixes typos &amp; keeps your notes.</p>
+          <h3 id="pasteModalTitle" class="modal-title">Paste Weekly Notes</h3>
+          <p class="modal-sub">Extracts quantities (<code>2x milk</code>), fixes typos &amp; routes to Southlake zones.</p>
         </div>
-        <button id="closeImportModalBtn" type="button" class="modal-close-btn" aria-label="Close modal">
+        <button id="closePasteModalBtn" type="button" class="modal-close-btn" aria-label="Close paste modal">
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
           </svg>
@@ -510,42 +511,81 @@
       </div>
       <div class="modal-body">
         <div class="modal-paste-bar">
-          <button id="modalClipboardBtn" type="button" class="clipboard-btn">
+          <button id="pasteModalClipboardBtn" type="button" class="clipboard-btn">
             <span aria-hidden="true">📋</span>
             <span>Paste from Clipboard</span>
           </button>
           <label class="btn btn-secondary btn-sm">
             <span>Upload .txt</span>
-            <input id="fileUploadInput" type="file" accept=".txt,text/plain" class="hidden" />
+            <input id="pasteModalFileInput" type="file" accept=".txt,text/plain" class="hidden" />
           </label>
         </div>
 
         <textarea
-          id="importTextarea"
+          id="pasteModalTextarea"
           rows="7"
           class="import-textarea"
-          placeholder="2x Chocolate milk&#10;Raspberries&#10;Bagels (plain, not pretzel)&#10;Poppi&#10;Whipped cream (for hot chocolate)..."
+          placeholder="2x Chocolate milk&#10;Raspberries&#10;Bagels (plain, not pretzel)&#10;Poppi&#10;Whipped cream&#10;Heavy whipping cream"
         ></textarea>
 
         <div class="modal-actions modal-actions-stack">
-          <button id="appendImportBtn" type="button" class="btn btn-secondary">＋ Add to Current List</button>
-          <button id="replaceImportBtn" type="button" class="btn btn-primary">↻ Start New Weekly List (Replace)</button>
+          <button id="pasteModalAppendBtn" type="button" class="btn btn-secondary">＋ Add to Draft</button>
+          <button id="pasteModalReplaceBtn" type="button" class="btn btn-primary">↻ Replace Active List</button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- UNIFIED FAMILY SYNC & SHARE SHEET                                     -->
+  <!-- MODAL 3: FINISH TRIP CONFIRMATION SHEET                               -->
   <!-- ===================================================================== -->
-  <div id="syncShareModal" class="modal-backdrop sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncShareModalTitle">
+  <div id="finishTripModal" class="modal-backdrop sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="finishTripTitle">
     <div class="modal-card sheet-card">
       <div class="modal-head">
         <div>
-          <h3 id="syncShareModalTitle" class="modal-title">Family Sync &amp; Share</h3>
-          <p class="modal-sub">Live two-phone sync &amp; one-off checklist sharing</p>
+          <h3 id="finishTripTitle" class="modal-title">Finish Costco Trip</h3>
+          <p class="modal-sub">Log purchases &amp; update household cadence</p>
         </div>
-        <button id="closeSyncShareModalBtn" type="button" class="modal-close-btn" aria-label="Close Family Sync and Share sheet">
+        <button id="closeFinishTripBtn" type="button" class="modal-close-btn" aria-label="Close finish trip sheet">
+          <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body sheet-body">
+        <div id="finishTripSummaryCard" class="finish-summary-card">
+          <div id="finishTripCountLine" class="finish-summary-headline">0 items checked off</div>
+          <div id="finishTripSpendLine" class="finish-summary-sub">Est. cart total: $0.00</div>
+        </div>
+
+        <div class="form-field">
+          <label for="finishTripDateInput" class="field-label">Trip Date</label>
+          <input id="finishTripDateInput" type="date" class="text-input date-input" />
+        </div>
+
+        <p class="sync-panel-desc">
+          Checked items will be logged to your household purchase history to sharpen your <strong>Urgency Index</strong>, then cleared from the active list. Unchecked items stay in your Draft.
+        </p>
+
+        <div class="modal-actions modal-actions-stack">
+          <button id="cancelFinishTripBtn" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="confirmFinishTripBtn" type="button" class="btn btn-terracotta">✅ Complete Trip &amp; Learn</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 4: FAMILY SYNC & SHARE SHEET                                    -->
+  <!-- ===================================================================== -->
+  <div id="syncModal" class="modal-backdrop sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-card sheet-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="syncModalTitle" class="modal-title">Family Sync &amp; Share</h3>
+          <p class="modal-sub">Live two-phone Cloudflare KV sync &amp; sorted checklist copy</p>
+        </div>
+        <button id="closeSyncModalBtn" type="button" class="modal-close-btn" aria-label="Close Family Sync sheet">
           <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
           </svg>
@@ -553,7 +593,7 @@
       </div>
 
       <div class="modal-body sheet-body">
-        <!-- SECTION 1: LIVE FAMILY SYNC (CLOUDFLARE KV) -->
+        <!-- SECTION 1: LIVE FAMILY SYNC -->
         <section class="sheet-section" aria-label="Live Family Sync">
           <div class="sheet-section-head">
             <span class="sheet-section-title">Live Family Sync</span>
@@ -563,7 +603,7 @@
           <!-- Unpaired Form -->
           <div id="syncUnpairedPanel" class="sync-panel">
             <p class="sync-panel-desc">
-              Enter your household's Family Sync Key to sync checkmarks, lists, prices &amp; map pins live across two phones.
+              Enter your household's Family Sync Key to sync your SKU catalog, walk-order layout, draft, and in-store checkmarks live across two phones.
             </p>
             <form id="syncConnectForm" class="sync-form">
               <div class="form-field">
@@ -634,24 +674,17 @@
 
         <div class="sheet-divider" aria-hidden="true"></div>
 
-        <!-- SECTION 2: ONE-OFF SHARE -->
-        <section class="sheet-section" aria-label="One-Off Share">
+        <!-- SECTION 2: EXPORT & SHARE -->
+        <section class="sheet-section" aria-label="Share Checklist">
           <div class="sheet-section-head">
-            <span class="sheet-section-title">One-Off Share</span>
+            <span class="sheet-section-title">Quick Share</span>
           </div>
           <div class="share-list-actions">
-            <button id="shareListLinkBtn" type="button" class="share-sheet-item">
-              <span class="share-sheet-ico" aria-hidden="true">🔗</span>
-              <span class="share-sheet-text">
-                <span class="share-menu-title">Share Snapshot Link</span>
-                <span class="share-menu-sub">Send current list via iMessage or AirDrop</span>
-              </span>
-            </button>
-            <button id="copyTextChecklistBtn" type="button" class="share-sheet-item">
+            <button id="copySortedChecklistBtn" type="button" class="share-sheet-item">
               <span class="share-sheet-ico" aria-hidden="true">📋</span>
               <span class="share-sheet-text">
-                <span class="share-menu-title">Copy Text Checklist</span>
-                <span class="share-menu-sub">Route-ordered stops &amp; estimated totals</span>
+                <span class="share-menu-title">Copy Sorted Checklist</span>
+                <span class="share-menu-sub">Walk-order stops &amp; estimated Costco total</span>
               </span>
             </button>
           </div>
@@ -661,7 +694,7 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- INTERACTIVE TOAST (Supports 4-Second Undo Button & SW Update Reload)  -->
+  <!-- INTERACTIVE TOAST (Supports 4-Second Undo & SW Update Reload)         -->
   <!-- ===================================================================== -->
   <div id="toast" class="toast-wrap" role="status" aria-live="polite">
     <div class="toast-pill">
@@ -671,9 +704,9 @@
   </div>
 
   <!-- Classic Script Pipeline (Strict Load Order, Zero External CDNs) -->
-  <script src="./maps.js"></script>
-  <script src="./parser.js"></script>
-  <script src="./pricing.js"></script>
+  <script src="./layout.js"></script>
+  <script src="./habits.js"></script>
+  <script src="./ingestion.js"></script>
   <script src="./sync.js"></script>
   <script src="./app.js"></script>
 </body>

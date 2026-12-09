@@ -1,7 +1,10 @@
 // =============================================================================
-// AisleLooper (aislelooper.com) — Offline-First Household Live Sync Engine
+// AisleLooper (aislelooper.com) — Offline-First Household Live Sync Engine (v2)
 // Classic browser script attaching `window.ClubShopper.Sync`
-// Load order: maps.js -> parser.js -> pricing.js -> sync.js -> app.js
+// Preserves backwards-compatible pairing keys `'aislelooper_sync_key'` &
+// `'aislelooper_device_label'` while syncing the full v2 Costco Smart Assistant
+// schema (`household`, `sku_catalog`, `active_list`, `trip_dates`,
+// `dismissed_routine`, tombstones, and `list_epoch`).
 // =============================================================================
 
 (function (global) {
@@ -16,15 +19,35 @@
   const SYNC_STORAGE_KEYS = {
     PAIR_KEY: 'aislelooper_sync_key',
     DEVICE_LABEL: 'aislelooper_device_label',
-    META: 'aislelooper_sync_meta'
+    META: 'aislelooper_sync_meta_v2'
   };
 
   const DEFAULT_ENDPOINT = '/api/sync';
   const DEFAULT_DEBOUNCE_MS = 700;
   const DEFAULT_POLL_INTERVAL_MS = 12000;
   const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-  const MAX_ITEMS = 500;
-  const STORES = ['costco', 'sams'];
+
+  const MAX_ACTIVE_ITEMS = 500;
+  const MAX_SKUS = 1500;
+  const MAX_TRIP_DATES = 500;
+  const MAX_DISMISSED = 1000;
+
+  const DEFAULT_SECTION_ORDER = [
+    'wine_beer',
+    'dry_produce',
+    'produce_cooler',
+    'bakery',
+    'meat_deli',
+    'open_fridge',
+    'dairy_cooler',
+    'frozen',
+    'pantry',
+    'snacks_beverages',
+    'household',
+    'pharmacy_other'
+  ];
+
+  const VALID_SECTION_SET = new Set(DEFAULT_SECTION_ORDER);
 
   // ---------------------------------------------------------------------------
   // 2. SAFE STORAGE & PRIMITIVE UTILITIES
@@ -73,10 +96,6 @@
     return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   }
 
-  function hasOwn(obj, key) {
-    return Object.prototype.hasOwnProperty.call(obj, key);
-  }
-
   function deepClone(v) {
     return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   }
@@ -84,6 +103,12 @@
   function toTimestamp(v) {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+
+  function parseNullablePrice(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 && n <= 99999.99 ? Number(n.toFixed(2)) : null;
   }
 
   function isOnline() {
@@ -118,63 +143,194 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 3. STATE SANITIZATION & DETERMINISTIC CONFLICT-FREE MERGE
+  // 3. v2 STATE SANITIZATION & DETERMINISTIC CONFLICT-FREE MERGE
   //    (Mirrors functions/api/sync.js 100%)
   // ---------------------------------------------------------------------------
 
-  function sanitizeCoordsMap(raw) {
-    const out = {};
-    if (!isPlainObject(raw)) return out;
-    const keys = Object.keys(raw);
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      const pt = raw[k];
-      if (isPlainObject(pt)) {
-        const x = Number(pt.x);
-        const y = Number(pt.y);
-        if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 100 && y >= 0 && y <= 100) {
-          out[k] = { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
+  function isValidIsoDate(str) {
+    if (typeof str !== 'string') return false;
+    const m = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    const y = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    const d = parseInt(m[3], 10);
+    if (y < 1970 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === mo && dt.getUTCDate() === d;
+  }
+
+  function daysBetweenIso(dateA, dateB) {
+    const a = dateA.split('-');
+    const b = dateB.split('-');
+    const msA = Date.UTC(parseInt(a[0], 10), parseInt(a[1], 10) - 1, parseInt(a[2], 10));
+    const msB = Date.UTC(parseInt(b[0], 10), parseInt(b[1], 10) - 1, parseInt(b[2], 10));
+    return Math.round((msB - msA) / 86400000);
+  }
+
+  function sanitizeDateArray(rawArr, maxLen) {
+    if (!Array.isArray(rawArr)) return [];
+    const set = new Set();
+    for (let i = 0; i < rawArr.length; i++) {
+      const val = typeof rawArr[i] === 'string' ? rawArr[i].trim() : '';
+      if (isValidIsoDate(val)) set.add(val);
+    }
+    const sorted = Array.from(set).sort();
+    if (maxLen && sorted.length > maxLen) {
+      return sorted.slice(sorted.length - maxLen);
+    }
+    return sorted;
+  }
+
+  function computeSkuCadence(sortedDates) {
+    if (!sortedDates || sortedDates.length === 0) {
+      return { last_purchased: null, avg_interval_days: null };
+    }
+    const lastPurchased = sortedDates[sortedDates.length - 1];
+    if (sortedDates.length < 2) {
+      return { last_purchased: lastPurchased, avg_interval_days: null };
+    }
+    let totalGap = 0;
+    for (let i = 1; i < sortedDates.length; i++) {
+      const gap = daysBetweenIso(sortedDates[i - 1], sortedDates[i]);
+      totalGap += Math.max(0, gap);
+    }
+    const avg = totalGap / (sortedDates.length - 1);
+    const rounded = Math.max(1, Math.round(avg * 10) / 10);
+    return { last_purchased: lastPurchased, avg_interval_days: rounded };
+  }
+
+  function normalizeSectionOrder(rawOrder) {
+    const out = [];
+    const seen = new Set();
+    if (Array.isArray(rawOrder)) {
+      for (let i = 0; i < rawOrder.length; i++) {
+        const id = typeof rawOrder[i] === 'string' ? rawOrder[i].trim() : '';
+        if (VALID_SECTION_SET.has(id) && !seen.has(id)) {
+          seen.add(id);
+          out.push(id);
         }
       }
     }
+    for (let i = 0; i < DEFAULT_SECTION_ORDER.length; i++) {
+      const id = DEFAULT_SECTION_ORDER[i];
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
     return out;
   }
 
-  function sanitizeDictMap(raw) {
+  function sanitizeSection(raw) {
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (VALID_SECTION_SET.has(trimmed)) return trimmed;
+    }
+    return 'pantry';
+  }
+
+  function sanitizeHousehold(raw) {
+    const src = isPlainObject(raw) ? raw : {};
+    return {
+      household_id: typeof src.household_id === 'string' && src.household_id.trim()
+        ? src.household_id.trim().slice(0, 64)
+        : 'southlake_home',
+      default_warehouse: typeof src.default_warehouse === 'string' && src.default_warehouse.trim()
+        ? src.default_warehouse.trim().slice(0, 64)
+        : 'Southlake_TX',
+      warehouse_label: typeof src.warehouse_label === 'string' && src.warehouse_label.trim()
+        ? src.warehouse_label.trim().slice(0, 80)
+        : 'Costco Southlake (#669)',
+      section_order: normalizeSectionOrder(src.section_order),
+      section_order_updated_at: toTimestamp(src.section_order_updated_at)
+    };
+  }
+
+  function sanitizeSku(raw) {
+    if (!isPlainObject(raw)) return null;
+    const skuKey = typeof raw.sku_key === 'string' ? raw.sku_key.trim().slice(0, 100) : '';
+    const displayName = typeof raw.display_name === 'string' ? raw.display_name.trim().slice(0, 200) : '';
+    if (!skuKey || !displayName) return null;
+
+    const rawDates = Array.isArray(raw.purchase_history_dates) ? raw.purchase_history_dates.slice() : [];
+    if (typeof raw.last_purchased === 'string' && isValidIsoDate(raw.last_purchased.trim())) {
+      rawDates.push(raw.last_purchased.trim());
+    }
+    const dates = sanitizeDateArray(rawDates, 200);
+    const cadence = computeSkuCadence(dates);
+
+    const barcode = typeof raw.barcode === 'string' && raw.barcode.trim()
+      ? raw.barcode.trim().slice(0, 64)
+      : null;
+
+    return {
+      sku_key: skuKey,
+      barcode: barcode,
+      display_name: displayName,
+      brand_specific: Boolean(raw.brand_specific),
+      section: sanitizeSection(raw.section),
+      is_pinned_routine: Boolean(raw.is_pinned_routine),
+      purchase_history_dates: dates,
+      avg_interval_days: cadence.avg_interval_days,
+      last_purchased: cadence.last_purchased,
+      last_price: parseNullablePrice(raw.last_price),
+      updatedAt: toTimestamp(raw.updatedAt)
+    };
+  }
+
+  function sanitizeActiveItem(raw) {
+    if (!isPlainObject(raw)) return null;
+    const itemId = typeof raw.item_id === 'string' ? raw.item_id.trim().slice(0, 100) : '';
+    const displayName = typeof raw.display_name === 'string' ? raw.display_name.trim().slice(0, 200) : '';
+    if (!itemId || !displayName) return null;
+
+    const qtyRaw = Number(raw.qty);
+    const qty = Number.isFinite(qtyRaw) ? Math.max(1, Math.min(99, Math.round(qtyRaw))) : 1;
+
+    const skuKey = typeof raw.sku_key === 'string' && raw.sku_key.trim()
+      ? raw.sku_key.trim().slice(0, 100)
+      : null;
+
+    return {
+      item_id: itemId,
+      sku_key: skuKey,
+      display_name: displayName,
+      note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 300) : '',
+      qty: qty,
+      section: sanitizeSection(raw.section),
+      list_category: raw.list_category === 'routine_staple' ? 'routine_staple' : 'ad_hoc',
+      is_checked_off: Boolean(raw.is_checked_off),
+      est_price: parseNullablePrice(raw.est_price),
+      updatedAt: toTimestamp(raw.updatedAt)
+    };
+  }
+
+  function sanitizeDismissedRoutine(raw) {
     const out = {};
     if (!isPlainObject(raw)) return out;
-    const zoneMap = CS.ZONE_MAP || null;
     const keys = Object.keys(raw);
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      const val = typeof raw[k] === 'string' ? raw[k].trim() : '';
-      if (val && (!zoneMap || zoneMap[val])) {
+    let count = 0;
+    for (let i = 0; i < keys.length && count < MAX_DISMISSED; i++) {
+      const k = String(keys[i] || '').trim().slice(0, 100);
+      const val = typeof raw[keys[i]] === 'string' ? raw[keys[i]].trim() : '';
+      if (k && isValidIsoDate(val)) {
         out[k] = val;
+        count++;
       }
     }
     return out;
   }
 
-  function sanitizePriceMap(raw) {
+  function sanitizeTombstoneMap(raw, pruneCutoff) {
     const out = {};
     if (!isPlainObject(raw)) return out;
     const keys = Object.keys(raw);
     for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      const n = Number(raw[k]);
-      if (Number.isFinite(n) && n >= 0 && n <= 99999.99) {
-        out[k] = Number(n.toFixed(2));
+      const k = String(keys[i] || '').trim().slice(0, 100);
+      const ts = toTimestamp(raw[keys[i]]);
+      if (k && ts > 0 && ts >= pruneCutoff) {
+        out[k] = ts;
       }
-    }
-    return out;
-  }
-
-  function sanitizeAvailMap(raw) {
-    const out = {};
-    if (!isPlainObject(raw)) return out;
-    const keys = Object.keys(raw);
-    for (let i = 0; i < keys.length; i++) {
-      if (raw[keys[i]] === false) out[keys[i]] = false;
     }
     return out;
   }
@@ -190,240 +346,115 @@
     return out;
   }
 
-  function parseNullablePrice(v) {
-    if (v === null || v === undefined || v === '') return null;
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? Number(n.toFixed(2)) : null;
-  }
-
-  function sanitizeItem(it) {
-    if (!isPlainObject(it) || typeof it.id !== 'string' || !it.id.trim()) return null;
-    const name = typeof it.name === 'string' ? it.name.trim().slice(0, 200) : '';
-    if (!name) return null;
-
-    const qtyRaw = Number(it.qty);
-    const qty = Number.isFinite(qtyRaw) ? Math.max(1, Math.min(99, Math.round(qtyRaw))) : 1;
-
-    const zones = isPlainObject(it.zones)
-      ? {
-          costco: typeof it.zones.costco === 'string' ? it.zones.costco : 'pantry_baking',
-          sams: typeof it.zones.sams === 'string' ? it.zones.sams : 'pantry_baking'
-        }
-      : { costco: 'pantry_baking', sams: 'pantry_baking' };
-
-    const prices = isPlainObject(it.prices)
-      ? { costco: parseNullablePrice(it.prices.costco), sams: parseNullablePrice(it.prices.sams) }
-      : { costco: null, sams: null };
-
-    const dictPrices = isPlainObject(it.dictPrices)
-      ? { costco: parseNullablePrice(it.dictPrices.costco), sams: parseNullablePrice(it.dictPrices.sams) }
-      : { costco: null, sams: null };
-
-    const tags = isPlainObject(it.tags)
-      ? {
-          costco: typeof it.tags.costco === 'string' ? it.tags.costco.slice(0, 80) : 'Unpriced',
-          sams: typeof it.tags.sams === 'string' ? it.tags.sams.slice(0, 80) : 'Unpriced'
-        }
-      : { costco: 'Unpriced', sams: 'Unpriced' };
-
-    const updatedAt = toTimestamp(it.updatedAt);
-    const createdAt = toTimestamp(it.createdAt) || updatedAt;
-
-    return {
-      id: it.id.trim().slice(0, 100),
-      name: name,
-      note: typeof it.note === 'string' ? it.note.trim().slice(0, 300) : '',
-      qty: qty,
-      checked: Boolean(it.checked),
-      needsReview: Boolean(it.needsReview),
-      isEstimatedUnknown: Boolean(it.isEstimatedUnknown),
-      sizeDiff: typeof it.sizeDiff === 'string' && it.sizeDiff.trim() ? it.sizeDiff.trim().slice(0, 80) : null,
-      zones: zones,
-      prices: prices,
-      dictPrices: dictPrices,
-      tags: tags,
-      updatedAt: updatedAt,
-      createdAt: createdAt
-    };
-  }
-
   function normalizeState(raw, opts) {
     const src = isPlainObject(raw) ? raw : {};
     const now = opts && Number.isFinite(opts.now) ? opts.now : Date.now();
     const pruneCutoff = now - TOMBSTONE_TTL_MS;
 
-    const rawItems = Array.isArray(src.items) ? src.items : [];
-    const items = [];
-    const seenIds = new Set();
-    for (let i = 0; i < rawItems.length && items.length < MAX_ITEMS; i++) {
-      const clean = sanitizeItem(rawItems[i]);
-      if (clean && !seenIds.has(clean.id)) {
-        seenIds.add(clean.id);
-        items.push(clean);
+    const household = sanitizeHousehold(src.household);
+
+    const rawSkus = Array.isArray(src.sku_catalog) ? src.sku_catalog : [];
+    const skuCatalog = [];
+    const seenSkuKeys = new Set();
+    for (let i = 0; i < rawSkus.length && skuCatalog.length < MAX_SKUS; i++) {
+      const clean = sanitizeSku(rawSkus[i]);
+      if (clean && !seenSkuKeys.has(clean.sku_key)) {
+        seenSkuKeys.add(clean.sku_key);
+        skuCatalog.push(clean);
       }
     }
 
-    const deletedIds = {};
-    if (isPlainObject(src.deletedIds)) {
-      const delKeys = Object.keys(src.deletedIds);
-      for (let i = 0; i < delKeys.length; i++) {
-        const id = delKeys[i];
-        const ts = toTimestamp(src.deletedIds[id]);
-        if (ts > 0 && ts >= pruneCutoff) {
-          deletedIds[id] = ts;
-        }
+    const rawActive = Array.isArray(src.active_list) ? src.active_list : [];
+    const activeList = [];
+    const seenItemIds = new Set();
+    for (let i = 0; i < rawActive.length && activeList.length < MAX_ACTIVE_ITEMS; i++) {
+      const clean = sanitizeActiveItem(rawActive[i]);
+      if (clean && !seenItemIds.has(clean.item_id)) {
+        seenItemIds.add(clean.item_id);
+        activeList.push(clean);
       }
     }
 
-    const coords = {
-      costco: sanitizeCoordsMap(src.coords && src.coords.costco),
-      sams: sanitizeCoordsMap(src.coords && src.coords.sams)
-    };
-    const customDict = {
-      costco: sanitizeDictMap(src.customDict && src.customDict.costco),
-      sams: sanitizeDictMap(src.customDict && src.customDict.sams)
-    };
-    const priceMem = {
-      costco: sanitizePriceMap(src.priceMem && src.priceMem.costco),
-      sams: sanitizePriceMap(src.priceMem && src.priceMem.sams)
-    };
-    const availMem = {
-      costco: sanitizeAvailMap(src.availMem && src.availMem.costco),
-      sams: sanitizeAvailMap(src.availMem && src.availMem.sams)
-    };
-
-    const rawMeta = isPlainObject(src.meta) ? src.meta : {};
-    function pruneMetaMap(metaStoreMap, activeStoreMap) {
-      const clean = sanitizeTimestampMap(metaStoreMap);
-      const out = {};
-      const keys = Object.keys(clean);
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i];
-        if (hasOwn(activeStoreMap, k) || clean[k] >= pruneCutoff) {
-          out[k] = clean[k];
-        }
-      }
-      return out;
-    }
-
-    const meta = {
-      coords: {
-        costco: toTimestamp(rawMeta.coords && rawMeta.coords.costco),
-        sams: toTimestamp(rawMeta.coords && rawMeta.coords.sams)
-      },
-      coordsZones: {
-        costco: sanitizeTimestampMap(rawMeta.coordsZones && rawMeta.coordsZones.costco),
-        sams: sanitizeTimestampMap(rawMeta.coordsZones && rawMeta.coordsZones.sams)
-      },
-      samsMirrored: toTimestamp(rawMeta.samsMirrored),
-      samsScanAndGo: toTimestamp(rawMeta.samsScanAndGo),
-      customDict: {
-        costco: pruneMetaMap(rawMeta.customDict && rawMeta.customDict.costco, customDict.costco),
-        sams: pruneMetaMap(rawMeta.customDict && rawMeta.customDict.sams, customDict.sams)
-      },
-      priceMem: {
-        costco: pruneMetaMap(rawMeta.priceMem && rawMeta.priceMem.costco, priceMem.costco),
-        sams: pruneMetaMap(rawMeta.priceMem && rawMeta.priceMem.sams, priceMem.sams)
-      },
-      availMem: {
-        costco: pruneMetaMap(rawMeta.availMem && rawMeta.availMem.costco, availMem.costco),
-        sams: pruneMetaMap(rawMeta.availMem && rawMeta.availMem.sams, availMem.sams)
-      }
-    };
+    const tripDates = sanitizeDateArray(src.trip_dates, MAX_TRIP_DATES);
+    const dismissedRoutine = sanitizeDismissedRoutine(src.dismissed_routine);
+    const deletedItemIds = sanitizeTombstoneMap(src.deleted_item_ids, pruneCutoff);
+    const deletedSkuKeys = sanitizeTombstoneMap(src.deleted_sku_keys, pruneCutoff);
+    const listEpoch = toTimestamp(src.list_epoch);
 
     return {
-      listEpoch: toTimestamp(src.listEpoch),
-      items: items,
-      deletedIds: deletedIds,
-      coords: coords,
-      samsMirrored: Boolean(src.samsMirrored),
-      samsScanAndGo: Boolean(src.samsScanAndGo),
-      customDict: customDict,
-      priceMem: priceMem,
-      availMem: availMem,
-      meta: meta
+      household: household,
+      sku_catalog: skuCatalog,
+      active_list: activeList,
+      trip_dates: tripDates,
+      dismissed_routine: dismissedRoutine,
+      deleted_item_ids: deletedItemIds,
+      deleted_sku_keys: deletedSkuKeys,
+      list_epoch: listEpoch
     };
   }
 
-  function mergeKeyedStoreMap(localMap, remoteMap, localMeta, remoteMeta, pruneCutoff) {
-    const merged = {};
-    const mergedMeta = {};
-    const allKeys = new Set([
-      ...Object.keys(localMap),
-      ...Object.keys(remoteMap),
-      ...Object.keys(localMeta),
-      ...Object.keys(remoteMeta)
-    ]);
+  function mergeActiveListCandidates(leftItems, rightItems, mergedDeletedIds) {
+    const leftById = new Map();
+    const rightById = new Map();
+    const orderedIds = [];
+    const seen = new Set();
 
-    allKeys.forEach(function (k) {
-      const hasL = hasOwn(localMap, k);
-      const hasR = hasOwn(remoteMap, k);
-      const tsL = toTimestamp(localMeta[k]) || (hasL ? 1 : 0);
-      const tsR = toTimestamp(remoteMeta[k]) || (hasR ? 1 : 0);
+    for (let i = 0; i < leftItems.length; i++) {
+      const it = leftItems[i];
+      leftById.set(it.item_id, it);
+      if (!seen.has(it.item_id)) {
+        seen.add(it.item_id);
+        orderedIds.push(it.item_id);
+      }
+    }
+    for (let i = 0; i < rightItems.length; i++) {
+      const it = rightItems[i];
+      rightById.set(it.item_id, it);
+      if (!seen.has(it.item_id)) {
+        seen.add(it.item_id);
+        orderedIds.push(it.item_id);
+      }
+    }
 
-      let winnerSide;
-      let winnerTs;
-      if (tsL > tsR) {
-        winnerSide = 'local';
-        winnerTs = tsL;
-      } else if (tsR > tsL) {
-        winnerSide = 'remote';
-        winnerTs = tsR;
+    const mergedItems = [];
+    for (let i = 0; i < orderedIds.length && mergedItems.length < MAX_ACTIVE_ITEMS; i++) {
+      const id = orderedIds[i];
+      const itemL = leftById.get(id) || null;
+      const itemR = rightById.get(id) || null;
+      const delTs = toTimestamp(mergedDeletedIds[id]);
+
+      let chosen;
+      if (itemL && itemR) {
+        const tsL = toTimestamp(itemL.updatedAt);
+        const tsR = toTimestamp(itemR.updatedAt);
+        if (tsL > tsR) {
+          chosen = itemL;
+        } else if (tsR > tsL) {
+          chosen = itemR;
+        } else if (itemL.is_checked_off !== itemR.is_checked_off) {
+          chosen = itemL.is_checked_off ? itemL : itemR;
+        } else {
+          chosen = itemR;
+        }
       } else {
-        if (hasR && !hasL) winnerSide = 'remote';
-        else if (hasL && !hasR) winnerSide = 'local';
-        else winnerSide = 'remote';
-        winnerTs = Math.max(tsL, tsR);
+        chosen = itemL || itemR;
       }
 
-      const winnerHas = winnerSide === 'local' ? hasL : hasR;
-      const winnerVal = winnerSide === 'local' ? localMap[k] : remoteMap[k];
-
-      if (winnerHas) {
-        merged[k] = deepClone(winnerVal);
-        if (winnerTs > 1) mergedMeta[k] = winnerTs;
-      } else if (winnerTs > 1 && winnerTs >= pruneCutoff) {
-        mergedMeta[k] = winnerTs;
+      const chosenTs = toTimestamp(chosen.updatedAt);
+      if (delTs > 0 && delTs >= chosenTs) {
+        continue;
       }
-    });
-
-    return { map: merged, meta: mergedMeta };
-  }
-
-  function mergeStoreCoords(localCoords, remoteCoords, localStoreTs, remoteStoreTs, localZoneMeta, remoteZoneMeta) {
-    const merged = {};
-    const mergedZoneMeta = {};
-    const allZones = new Set([
-      ...Object.keys(localCoords),
-      ...Object.keys(remoteCoords)
-    ]);
-
-    allZones.forEach(function (zid) {
-      const hasL = hasOwn(localCoords, zid);
-      const hasR = hasOwn(remoteCoords, zid);
-      const tsL = Math.max(toTimestamp(localZoneMeta[zid]), localStoreTs) || (hasL ? 1 : 0);
-      const tsR = Math.max(toTimestamp(remoteZoneMeta[zid]), remoteStoreTs) || (hasR ? 1 : 0);
-
-      if (hasL && (!hasR || tsL > tsR)) {
-        merged[zid] = deepClone(localCoords[zid]);
-        const zTs = toTimestamp(localZoneMeta[zid]);
-        if (zTs > 0) mergedZoneMeta[zid] = zTs;
-      } else if (hasR) {
-        merged[zid] = deepClone(remoteCoords[zid]);
-        const zTs = toTimestamp(remoteZoneMeta[zid]);
-        if (zTs > 0) mergedZoneMeta[zid] = zTs;
+      if (delTs > 0 && chosenTs > delTs) {
+        delete mergedDeletedIds[id];
       }
-    });
+      mergedItems.push(deepClone(chosen));
+    }
 
-    return {
-      coords: merged,
-      storeTs: Math.max(localStoreTs, remoteStoreTs),
-      zoneMeta: mergedZoneMeta
-    };
+    return mergedItems;
   }
 
   /**
-   * Deterministic conflict-free state merge (pure function).
+   * Deterministic conflict-free v2 state merge (pure function).
    * Matches functions/api/sync.js mergeStates() semantics 100%.
    */
   function mergeStates(localState, remoteState, opts) {
@@ -433,246 +464,229 @@
     const L = normalizeState(localState, { now: now });
     const R = normalizeState(remoteState, { now: now });
 
-    // 1. Merge active shopping list (listEpoch replacement vs per-item LWW + tombstones)
-    let listEpoch;
-    let mergedItems = [];
-    let mergedDeletedIds = {};
-
-    if (L.listEpoch !== R.listEpoch) {
-      const winner = L.listEpoch > R.listEpoch ? L : R;
-      listEpoch = winner.listEpoch;
-      mergedItems = deepClone(winner.items);
-      mergedDeletedIds = deepClone(winner.deletedIds);
+    // 1. Household (LWW by section_order_updated_at)
+    const hhTsL = toTimestamp(L.household.section_order_updated_at);
+    const hhTsR = toTimestamp(R.household.section_order_updated_at);
+    let mergedHousehold;
+    if (hhTsL > hhTsR) {
+      mergedHousehold = deepClone(L.household);
+    } else if (hhTsR > hhTsL) {
+      mergedHousehold = deepClone(R.household);
     } else {
-      listEpoch = L.listEpoch;
+      mergedHousehold = deepClone(R.household);
+    }
 
-      const delKeySet = new Set([
-        ...Object.keys(L.deletedIds),
-        ...Object.keys(R.deletedIds)
-      ]);
-      delKeySet.forEach(function (id) {
-        const ts = Math.max(toTimestamp(L.deletedIds[id]), toTimestamp(R.deletedIds[id]));
-        if (ts > 0 && ts >= pruneCutoff) {
-          mergedDeletedIds[id] = ts;
+    // 2. sku_catalog merged by sku_key + purchase_history_dates union + tombstones
+    const mergedDeletedSkuKeys = {};
+    const delSkuKeySet = new Set([
+      ...Object.keys(L.deleted_sku_keys),
+      ...Object.keys(R.deleted_sku_keys)
+    ]);
+    delSkuKeySet.forEach(function (k) {
+      const ts = Math.max(toTimestamp(L.deleted_sku_keys[k]), toTimestamp(R.deleted_sku_keys[k]));
+      if (ts > 0 && ts >= pruneCutoff) {
+        mergedDeletedSkuKeys[k] = ts;
+      }
+    });
+
+    const skuLMap = new Map();
+    const skuRMap = new Map();
+    const orderedSkuKeys = [];
+    const seenSkuKeys = new Set();
+
+    for (let i = 0; i < L.sku_catalog.length; i++) {
+      const s = L.sku_catalog[i];
+      skuLMap.set(s.sku_key, s);
+      if (!seenSkuKeys.has(s.sku_key)) {
+        seenSkuKeys.add(s.sku_key);
+        orderedSkuKeys.push(s.sku_key);
+      }
+    }
+    for (let i = 0; i < R.sku_catalog.length; i++) {
+      const s = R.sku_catalog[i];
+      skuRMap.set(s.sku_key, s);
+      if (!seenSkuKeys.has(s.sku_key)) {
+        seenSkuKeys.add(s.sku_key);
+        orderedSkuKeys.push(s.sku_key);
+      }
+    }
+
+    const mergedSkuCatalog = [];
+    for (let i = 0; i < orderedSkuKeys.length && mergedSkuCatalog.length < MAX_SKUS; i++) {
+      const key = orderedSkuKeys[i];
+      const skuL = skuLMap.get(key) || null;
+      const skuR = skuRMap.get(key) || null;
+      const delTs = toTimestamp(mergedDeletedSkuKeys[key]);
+
+      let mergedSku;
+      if (skuL && skuR) {
+        const tsL = toTimestamp(skuL.updatedAt);
+        const tsR = toTimestamp(skuR.updatedAt);
+        const winner = tsL > tsR ? skuL : skuR;
+        const loser = winner === skuL ? skuR : skuL;
+
+        const mergedDates = sanitizeDateArray(
+          skuL.purchase_history_dates.concat(skuR.purchase_history_dates),
+          200
+        );
+        const cadence = computeSkuCadence(mergedDates);
+
+        mergedSku = {
+          sku_key: key,
+          barcode: winner.barcode !== null ? winner.barcode : (tsL === tsR ? loser.barcode : null),
+          display_name: winner.display_name,
+          brand_specific: Boolean(winner.brand_specific),
+          section: winner.section,
+          is_pinned_routine: Boolean(winner.is_pinned_routine),
+          purchase_history_dates: mergedDates,
+          avg_interval_days: cadence.avg_interval_days,
+          last_purchased: cadence.last_purchased,
+          last_price: winner.last_price !== null ? winner.last_price : (tsL === tsR ? loser.last_price : null),
+          updatedAt: Math.max(tsL, tsR)
+        };
+      } else {
+        const single = skuL || skuR;
+        const cadence = computeSkuCadence(single.purchase_history_dates);
+        mergedSku = Object.assign({}, deepClone(single), {
+          avg_interval_days: cadence.avg_interval_days,
+          last_purchased: cadence.last_purchased
+        });
+      }
+
+      if (delTs > 0 && delTs >= mergedSku.updatedAt) {
+        continue;
+      }
+      if (delTs > 0 && mergedSku.updatedAt > delTs) {
+        delete mergedDeletedSkuKeys[key];
+      }
+      mergedSkuCatalog.push(mergedSku);
+    }
+
+    // 3. active_list honoring list_epoch + post-epoch edits + tombstones
+    let listEpoch;
+    let mergedActiveList = [];
+    const mergedDeletedItemIds = {};
+
+    if (L.list_epoch !== R.list_epoch) {
+      const winner = L.list_epoch > R.list_epoch ? L : R;
+      const loser = winner === L ? R : L;
+      listEpoch = winner.list_epoch;
+
+      Object.keys(winner.deleted_item_ids).forEach(function (id) {
+        const ts = toTimestamp(winner.deleted_item_ids[id]);
+        if (ts > 0 && ts >= pruneCutoff) mergedDeletedItemIds[id] = ts;
+      });
+      Object.keys(loser.deleted_item_ids).forEach(function (id) {
+        const ts = toTimestamp(loser.deleted_item_ids[id]);
+        if (ts > listEpoch && ts >= pruneCutoff) {
+          mergedDeletedItemIds[id] = Math.max(toTimestamp(mergedDeletedItemIds[id]), ts);
         }
       });
 
-      const localById = new Map();
-      const remoteById = new Map();
-      const orderedIds = [];
-      const seen = new Set();
+      const loserPostEpochItems = loser.active_list.filter(function (it) {
+        return toTimestamp(it.updatedAt) > listEpoch;
+      });
 
-      for (let i = 0; i < L.items.length; i++) {
-        const it = L.items[i];
-        localById.set(it.id, it);
-        if (!seen.has(it.id)) {
-          seen.add(it.id);
-          orderedIds.push(it.id);
-        }
-      }
-      for (let i = 0; i < R.items.length; i++) {
-        const it = R.items[i];
-        remoteById.set(it.id, it);
-        if (!seen.has(it.id)) {
-          seen.add(it.id);
-          orderedIds.push(it.id);
-        }
-      }
-
-      for (let i = 0; i < orderedIds.length && mergedItems.length < MAX_ITEMS; i++) {
-        const id = orderedIds[i];
-        const itemL = localById.get(id) || null;
-        const itemR = remoteById.get(id) || null;
-        const delTs = toTimestamp(mergedDeletedIds[id]);
-
-        let chosen;
-        if (itemL && itemR) {
-          const tsL = toTimestamp(itemL.updatedAt) || toTimestamp(itemL.createdAt);
-          const tsR = toTimestamp(itemR.updatedAt) || toTimestamp(itemR.createdAt);
-          if (tsL > tsR) {
-            chosen = itemL;
-          } else if (tsR > tsL) {
-            chosen = itemR;
-          } else if (itemL.checked !== itemR.checked) {
-            chosen = itemL.checked ? itemL : itemR;
-          } else {
-            chosen = itemR;
-          }
-        } else {
-          chosen = itemL || itemR;
-        }
-
-        const chosenTs = toTimestamp(chosen.updatedAt) || toTimestamp(chosen.createdAt);
-        if (delTs > 0 && delTs >= chosenTs) {
-          continue;
-        }
-        if (delTs > 0 && chosenTs > delTs) {
-          delete mergedDeletedIds[id];
-        }
-        mergedItems.push(deepClone(chosen));
-      }
-    }
-
-    // 2. Sam's Club orientation & Scan & Go toggles
-    const mirroredTsL = toTimestamp(L.meta.samsMirrored);
-    const mirroredTsR = toTimestamp(R.meta.samsMirrored);
-    let samsMirrored;
-    let samsMirroredTs;
-    let mirroredWinner = 'remote';
-    if (mirroredTsL > mirroredTsR) {
-      samsMirrored = L.samsMirrored;
-      samsMirroredTs = mirroredTsL;
-      mirroredWinner = 'local';
-    } else if (mirroredTsR > mirroredTsL) {
-      samsMirrored = R.samsMirrored;
-      samsMirroredTs = mirroredTsR;
-      mirroredWinner = 'remote';
+      const leftCandidates = winner === L ? L.active_list : loserPostEpochItems;
+      const rightCandidates = winner === R ? R.active_list : loserPostEpochItems;
+      mergedActiveList = mergeActiveListCandidates(leftCandidates, rightCandidates, mergedDeletedItemIds);
     } else {
-      samsMirrored = R.samsMirrored;
-      samsMirroredTs = Math.max(mirroredTsL, mirroredTsR);
-      mirroredWinner = 'remote';
+      listEpoch = L.list_epoch;
+
+      const delItemKeySet = new Set([
+        ...Object.keys(L.deleted_item_ids),
+        ...Object.keys(R.deleted_item_ids)
+      ]);
+      delItemKeySet.forEach(function (id) {
+        const ts = Math.max(toTimestamp(L.deleted_item_ids[id]), toTimestamp(R.deleted_item_ids[id]));
+        if (ts > 0 && ts >= pruneCutoff) {
+          mergedDeletedItemIds[id] = ts;
+        }
+      });
+
+      mergedActiveList = mergeActiveListCandidates(L.active_list, R.active_list, mergedDeletedItemIds);
     }
 
-    const scanTsL = toTimestamp(L.meta.samsScanAndGo);
-    const scanTsR = toTimestamp(R.meta.samsScanAndGo);
-    let samsScanAndGo;
-    let samsScanAndGoTs;
-    if (scanTsL > scanTsR) {
-      samsScanAndGo = L.samsScanAndGo;
-      samsScanAndGoTs = scanTsL;
-    } else if (scanTsR > scanTsL) {
-      samsScanAndGo = R.samsScanAndGo;
-      samsScanAndGoTs = scanTsR;
-    } else {
-      samsScanAndGo = R.samsScanAndGo;
-      samsScanAndGoTs = Math.max(scanTsL, scanTsR);
-    }
+    // 4. trip_dates (sorted unique union)
+    const mergedTripDates = sanitizeDateArray(L.trip_dates.concat(R.trip_dates), MAX_TRIP_DATES);
 
-    // 3. Per-store map coordinates
-    const costcoCoordsRes = mergeStoreCoords(
-      L.coords.costco,
-      R.coords.costco,
-      toTimestamp(L.meta.coords.costco),
-      toTimestamp(R.meta.coords.costco),
-      L.meta.coordsZones.costco,
-      R.meta.coordsZones.costco
-    );
-
-    let samsCoordsRes;
-    if (L.samsMirrored !== R.samsMirrored) {
-      const winner = mirroredWinner === 'local' ? L : R;
-      if (Object.keys(winner.coords.sams).length > 0) {
-        samsCoordsRes = {
-          coords: deepClone(winner.coords.sams),
-          storeTs: Math.max(toTimestamp(winner.meta.coords.sams), samsMirroredTs),
-          zoneMeta: deepClone(winner.meta.coordsZones.sams)
-        };
-      } else {
-        samsCoordsRes = mergeStoreCoords(
-          L.coords.sams,
-          R.coords.sams,
-          toTimestamp(L.meta.coords.sams),
-          toTimestamp(R.meta.coords.sams),
-          L.meta.coordsZones.sams,
-          R.meta.coordsZones.sams
-        );
+    // 5. dismissed_routine (latest YYYY-MM-DD per sku_key)
+    const mergedDismissedRoutine = {};
+    const dismissedKeys = new Set([
+      ...Object.keys(L.dismissed_routine),
+      ...Object.keys(R.dismissed_routine)
+    ]);
+    let dismissedCount = 0;
+    dismissedKeys.forEach(function (k) {
+      if (dismissedCount >= MAX_DISMISSED) return;
+      const dL = L.dismissed_routine[k] || '';
+      const dR = R.dismissed_routine[k] || '';
+      const latest = dL > dR ? dL : dR;
+      if (isValidIsoDate(latest)) {
+        mergedDismissedRoutine[k] = latest;
+        dismissedCount++;
       }
-    } else {
-      samsCoordsRes = mergeStoreCoords(
-        L.coords.sams,
-        R.coords.sams,
-        toTimestamp(L.meta.coords.sams),
-        toTimestamp(R.meta.coords.sams),
-        L.meta.coordsZones.sams,
-        R.meta.coordsZones.sams
-      );
-    }
-
-    // 4. Per-store customDict, priceMem, availMem
-    const mergedCustomDict = { costco: {}, sams: {} };
-    const mergedCustomDictMeta = { costco: {}, sams: {} };
-    const mergedPriceMem = { costco: {}, sams: {} };
-    const mergedPriceMemMeta = { costco: {}, sams: {} };
-    const mergedAvailMem = { costco: {}, sams: {} };
-    const mergedAvailMemMeta = { costco: {}, sams: {} };
-
-    for (let i = 0; i < STORES.length; i++) {
-      const st = STORES[i];
-      const dRes = mergeKeyedStoreMap(
-        L.customDict[st], R.customDict[st],
-        L.meta.customDict[st], R.meta.customDict[st],
-        pruneCutoff
-      );
-      mergedCustomDict[st] = dRes.map;
-      mergedCustomDictMeta[st] = dRes.meta;
-
-      const pRes = mergeKeyedStoreMap(
-        L.priceMem[st], R.priceMem[st],
-        L.meta.priceMem[st], R.meta.priceMem[st],
-        pruneCutoff
-      );
-      mergedPriceMem[st] = pRes.map;
-      mergedPriceMemMeta[st] = pRes.meta;
-
-      const aRes = mergeKeyedStoreMap(
-        L.availMem[st], R.availMem[st],
-        L.meta.availMem[st], R.meta.availMem[st],
-        pruneCutoff
-      );
-      mergedAvailMem[st] = aRes.map;
-      mergedAvailMemMeta[st] = aRes.meta;
-    }
+    });
 
     return {
-      listEpoch: listEpoch,
-      items: mergedItems,
-      deletedIds: mergedDeletedIds,
-      coords: {
-        costco: costcoCoordsRes.coords,
-        sams: samsCoordsRes.coords
-      },
-      samsMirrored: samsMirrored,
-      samsScanAndGo: samsScanAndGo,
-      customDict: mergedCustomDict,
-      priceMem: mergedPriceMem,
-      availMem: mergedAvailMem,
-      meta: {
-        coords: {
-          costco: costcoCoordsRes.storeTs,
-          sams: samsCoordsRes.storeTs
-        },
-        coordsZones: {
-          costco: costcoCoordsRes.zoneMeta,
-          sams: samsCoordsRes.zoneMeta
-        },
-        samsMirrored: samsMirroredTs,
-        samsScanAndGo: samsScanAndGoTs,
-        customDict: mergedCustomDictMeta,
-        priceMem: mergedPriceMemMeta,
-        availMem: mergedAvailMemMeta
-      }
+      household: mergedHousehold,
+      sku_catalog: mergedSkuCatalog,
+      active_list: mergedActiveList,
+      trip_dates: mergedTripDates,
+      dismissed_routine: mergedDismissedRoutine,
+      deleted_item_ids: mergedDeletedItemIds,
+      deleted_sku_keys: mergedDeletedSkuKeys,
+      list_epoch: listEpoch
     };
   }
 
   // ---------------------------------------------------------------------------
-  // 4. SEMANTIC DIFF & AUTOMATIC TIMESTAMPING (SNAPSHOT DIFFING)
+  // 4. SEMANTIC DIFF & VISIBLE EQUALITY
   // ---------------------------------------------------------------------------
 
-  function itemVisiblyEqual(a, b) {
+  function activeItemVisiblyEqual(a, b) {
     if (!a || !b) return false;
     return (
-      a.id === b.id &&
-      a.name === b.name &&
+      a.item_id === b.item_id &&
+      a.sku_key === b.sku_key &&
+      a.display_name === b.display_name &&
       a.note === b.note &&
       a.qty === b.qty &&
-      Boolean(a.checked) === Boolean(b.checked) &&
-      Boolean(a.needsReview) === Boolean(b.needsReview) &&
-      a.sizeDiff === b.sizeDiff &&
-      a.zones.costco === b.zones.costco &&
-      a.zones.sams === b.zones.sams &&
-      a.prices.costco === b.prices.costco &&
-      a.prices.sams === b.prices.sams
+      a.section === b.section &&
+      a.list_category === b.list_category &&
+      Boolean(a.is_checked_off) === Boolean(b.is_checked_off) &&
+      a.est_price === b.est_price
     );
+  }
+
+  function skuVisiblyEqual(a, b) {
+    if (!a || !b) return false;
+    if (
+      a.sku_key !== b.sku_key ||
+      a.barcode !== b.barcode ||
+      a.display_name !== b.display_name ||
+      Boolean(a.brand_specific) !== Boolean(b.brand_specific) ||
+      a.section !== b.section ||
+      Boolean(a.is_pinned_routine) !== Boolean(b.is_pinned_routine) ||
+      a.last_price !== b.last_price
+    ) {
+      return false;
+    }
+    const da = a.purchase_history_dates || [];
+    const db = b.purchase_history_dates || [];
+    if (da.length !== db.length) return false;
+    for (let i = 0; i < da.length; i++) {
+      if (da[i] !== db[i]) return false;
+    }
+    return true;
+  }
+
+  function sectionOrderEqual(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
   }
 
   function sortedKeySignature(obj) {
@@ -687,54 +701,54 @@
 
   function stateVisibleSignature(state) {
     const s = normalizeState(state);
-    const itemsSig = s.items.map(function (it) {
-      return [
-        it.id,
-        it.name,
-        it.note,
-        it.qty,
-        it.checked ? 1 : 0,
-        it.needsReview ? 1 : 0,
-        it.sizeDiff || '',
-        it.zones.costco,
-        it.zones.sams,
-        it.prices.costco,
-        it.prices.sams
-      ];
-    });
+    const activeSig = s.active_list
+      .map(function (it) {
+        return [
+          it.item_id,
+          it.sku_key || '',
+          it.display_name,
+          it.note,
+          it.qty,
+          it.section,
+          it.list_category,
+          it.is_checked_off ? 1 : 0,
+          it.est_price
+        ];
+      })
+      .sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+
+    const skuSig = s.sku_catalog
+      .map(function (sk) {
+        return [
+          sk.sku_key,
+          sk.barcode || '',
+          sk.display_name,
+          sk.brand_specific ? 1 : 0,
+          sk.section,
+          sk.is_pinned_routine ? 1 : 0,
+          sk.purchase_history_dates.join(','),
+          sk.last_price
+        ];
+      })
+      .sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+
     return JSON.stringify({
-      listEpoch: s.listEpoch,
-      items: itemsSig,
-      coordsC: sortedKeySignature(s.coords.costco),
-      coordsS: sortedKeySignature(s.coords.sams),
-      samsMirrored: s.samsMirrored,
-      samsScanAndGo: s.samsScanAndGo,
-      dictC: sortedKeySignature(s.customDict.costco),
-      dictS: sortedKeySignature(s.customDict.sams),
-      priceC: sortedKeySignature(s.priceMem.costco),
-      priceS: sortedKeySignature(s.priceMem.sams),
-      availC: sortedKeySignature(s.availMem.costco),
-      availS: sortedKeySignature(s.availMem.sams)
+      list_epoch: s.list_epoch,
+      household: [
+        s.household.household_id,
+        s.household.default_warehouse,
+        s.household.warehouse_label,
+        s.household.section_order
+      ],
+      sku_catalog: skuSig,
+      active_list: activeSig,
+      trip_dates: s.trip_dates,
+      dismissed_routine: sortedKeySignature(s.dismissed_routine)
     });
   }
 
   function statesVisiblyEqual(a, b) {
     return stateVisibleSignature(a) === stateVisibleSignature(b);
-  }
-
-  function diffKeyedMap(prevMap, nextMap, prevMeta, nextMeta, now) {
-    const outMeta = Object.assign({}, prevMeta, nextMeta);
-    const allKeys = new Set([...Object.keys(prevMap), ...Object.keys(nextMap)]);
-    allKeys.forEach(function (k) {
-      const hadPrev = hasOwn(prevMap, k);
-      const hasNext = hasOwn(nextMap, k);
-      if (hadPrev !== hasNext || (hasNext && prevMap[k] !== nextMap[k])) {
-        if (!toTimestamp(nextMeta[k]) || toTimestamp(nextMeta[k]) <= toTimestamp(prevMeta[k])) {
-          outMeta[k] = now;
-        }
-      }
-    });
-    return outMeta;
   }
 
   // ---------------------------------------------------------------------------
@@ -769,9 +783,9 @@
     let applyingRemote = false;
     let listenersBound = false;
 
-    // Explicit local tracking buffers for app.js helpers
     let trackedListEpoch = 0;
-    let trackedDeletedIds = {};
+    let trackedDeletedItemIds = {};
+    let trackedDeletedSkuKeys = {};
 
     function loadPersistedMeta() {
       const raw = lsGet(SYNC_STORAGE_KEYS.META);
@@ -786,7 +800,8 @@
         if (isPlainObject(parsed.pendingState)) pendingState = normalizeState(parsed.pendingState);
         if (isPlainObject(parsed.lastSnapshot)) lastSnapshot = normalizeState(parsed.lastSnapshot);
         if (toTimestamp(parsed.trackedListEpoch) > 0) trackedListEpoch = toTimestamp(parsed.trackedListEpoch);
-        if (isPlainObject(parsed.trackedDeletedIds)) trackedDeletedIds = sanitizeTimestampMap(parsed.trackedDeletedIds);
+        if (isPlainObject(parsed.trackedDeletedItemIds)) trackedDeletedItemIds = sanitizeTimestampMap(parsed.trackedDeletedItemIds);
+        if (isPlainObject(parsed.trackedDeletedSkuKeys)) trackedDeletedSkuKeys = sanitizeTimestampMap(parsed.trackedDeletedSkuKeys);
       } catch (e) {}
     }
 
@@ -799,7 +814,8 @@
         pendingState: pendingChanges ? pendingState : null,
         lastSnapshot: lastSnapshot,
         trackedListEpoch: trackedListEpoch,
-        trackedDeletedIds: trackedDeletedIds
+        trackedDeletedItemIds: trackedDeletedItemIds,
+        trackedDeletedSkuKeys: trackedDeletedSkuKeys
       }));
     }
 
@@ -903,142 +919,143 @@
     function prepareLocalState(rawState, opts) {
       const now = opts && Number.isFinite(opts.now) ? opts.now : Date.now();
       const replaceList = Boolean(opts && opts.replaceList);
+      const pruneCutoff = now - TOMBSTONE_TTL_MS;
       const norm = normalizeState(rawState, { now: now });
 
-      // Apply tracked listEpoch & deletions if rawState didn't specify newer ones
+      // 1. Handle list_epoch & weekly reset
       if (replaceList) {
-        const nextEpoch = Math.max(now, trackedListEpoch + 1, norm.listEpoch + 1);
+        const nextEpoch = Math.max(now, trackedListEpoch + 1, norm.list_epoch + 1);
         trackedListEpoch = nextEpoch;
-        trackedDeletedIds = {};
-        norm.listEpoch = nextEpoch;
-        norm.deletedIds = {};
+        trackedDeletedItemIds = {};
+        norm.list_epoch = nextEpoch;
+        norm.deleted_item_ids = {};
       } else {
-        if (norm.listEpoch > trackedListEpoch) {
-          trackedListEpoch = norm.listEpoch;
-        } else if (trackedListEpoch > norm.listEpoch) {
-          norm.listEpoch = trackedListEpoch;
+        if (norm.list_epoch > trackedListEpoch) {
+          trackedListEpoch = norm.list_epoch;
+        } else if (trackedListEpoch > norm.list_epoch) {
+          norm.list_epoch = trackedListEpoch;
         }
       }
 
       const prev = lastSnapshot;
-      const sameEpoch = Boolean(prev && prev.listEpoch === norm.listEpoch);
+      const sameEpoch = Boolean(prev && prev.list_epoch === norm.list_epoch);
 
-      // Carry forward tracked tombstones on same epoch
+      // 2. Household section_order auto-stamping
+      if (prev) {
+        norm.household.section_order_updated_at = Math.max(
+          norm.household.section_order_updated_at,
+          prev.household.section_order_updated_at
+        );
+        const orderChanged = !sectionOrderEqual(prev.household.section_order, norm.household.section_order) ||
+          prev.household.warehouse_label !== norm.household.warehouse_label ||
+          prev.household.default_warehouse !== norm.household.default_warehouse;
+        if (orderChanged && norm.household.section_order_updated_at <= prev.household.section_order_updated_at) {
+          norm.household.section_order_updated_at = Math.max(now, prev.household.section_order_updated_at + 1);
+        }
+      }
+
+      // 3. active_list diffing & tombstone tracking
       if (sameEpoch) {
-        const pruneCutoff = now - TOMBSTONE_TTL_MS;
-        const carryDel = Object.assign({}, prev.deletedIds, trackedDeletedIds, norm.deletedIds);
+        const carryDel = Object.assign({}, prev.deleted_item_ids, trackedDeletedItemIds, norm.deleted_item_ids);
         const cleanDel = {};
         Object.keys(carryDel).forEach(function (id) {
           const ts = toTimestamp(carryDel[id]);
           if (ts > 0 && ts >= pruneCutoff) cleanDel[id] = ts;
         });
-        norm.deletedIds = cleanDel;
+        norm.deleted_item_ids = cleanDel;
       }
 
-      // Diff items against lastSnapshot to auto-stamp updatedAt and detect deletions/resurrections
-      const prevById = new Map();
+      const prevActiveById = new Map();
       if (prev && sameEpoch) {
-        for (let i = 0; i < prev.items.length; i++) {
-          prevById.set(prev.items[i].id, prev.items[i]);
+        for (let i = 0; i < prev.active_list.length; i++) {
+          prevActiveById.set(prev.active_list[i].item_id, prev.active_list[i]);
         }
       }
 
-      const nextIds = new Set();
-      for (let i = 0; i < norm.items.length; i++) {
-        const it = norm.items[i];
-        nextIds.add(it.id);
-        const prevItem = prevById.get(it.id) || null;
+      const nextActiveIds = new Set();
+      for (let i = 0; i < norm.active_list.length; i++) {
+        const it = norm.active_list[i];
+        nextActiveIds.add(it.item_id);
+        const prevItem = prevActiveById.get(it.item_id) || null;
         if (!prevItem) {
-          // Brand-new item (or resurrected after undo-delete)
-          const delTs = toTimestamp(norm.deletedIds[it.id]);
+          const delTs = toTimestamp(norm.deleted_item_ids[it.item_id]);
           if (delTs > 0) {
             it.updatedAt = Math.max(now, delTs + 1, it.updatedAt);
-            delete norm.deletedIds[it.id];
-            delete trackedDeletedIds[it.id];
+            delete norm.deleted_item_ids[it.item_id];
+            delete trackedDeletedItemIds[it.item_id];
           } else if (it.updatedAt === 0) {
             it.updatedAt = now;
           }
-          if (it.createdAt === 0) it.createdAt = it.updatedAt;
-        } else if (!itemVisiblyEqual(prevItem, it)) {
-          // Item mutated locally
+        } else if (!activeItemVisiblyEqual(prevItem, it)) {
           if (it.updatedAt <= prevItem.updatedAt) {
             it.updatedAt = Math.max(now, prevItem.updatedAt + 1);
           }
         } else if (it.updatedAt === 0 && prevItem.updatedAt > 0) {
           it.updatedAt = prevItem.updatedAt;
-          if (it.createdAt === 0) it.createdAt = prevItem.createdAt;
         }
       }
 
-      // Items present in prev snapshot but missing now (same epoch) => record tombstone
       if (prev && sameEpoch && !replaceList) {
-        for (let i = 0; i < prev.items.length; i++) {
-          const oldId = prev.items[i].id;
-          if (!nextIds.has(oldId) && !norm.deletedIds[oldId]) {
-            norm.deletedIds[oldId] = now;
-            trackedDeletedIds[oldId] = now;
+        for (let i = 0; i < prev.active_list.length; i++) {
+          const oldId = prev.active_list[i].item_id;
+          if (!nextActiveIds.has(oldId) && !norm.deleted_item_ids[oldId]) {
+            norm.deleted_item_ids[oldId] = now;
+            trackedDeletedItemIds[oldId] = now;
           }
         }
       }
 
-      // Diff store settings & keyed maps against lastSnapshot
+      // 4. sku_catalog diffing & tombstone tracking
+      const carrySkuDel = Object.assign(
+        {},
+        prev ? prev.deleted_sku_keys : {},
+        trackedDeletedSkuKeys,
+        norm.deleted_sku_keys
+      );
+      const cleanSkuDel = {};
+      Object.keys(carrySkuDel).forEach(function (k) {
+        const ts = toTimestamp(carrySkuDel[k]);
+        if (ts > 0 && ts >= pruneCutoff) cleanSkuDel[k] = ts;
+      });
+      norm.deleted_sku_keys = cleanSkuDel;
+
+      const prevSkuByKey = new Map();
       if (prev) {
-        // Sam's booleans
-        norm.meta.samsMirrored = Math.max(norm.meta.samsMirrored, prev.meta.samsMirrored);
-        if (norm.samsMirrored !== prev.samsMirrored && norm.meta.samsMirrored <= prev.meta.samsMirrored) {
-          norm.meta.samsMirrored = Math.max(now, prev.meta.samsMirrored + 1);
-          norm.meta.coords.sams = Math.max(now, prev.meta.coords.sams + 1);
+        for (let i = 0; i < prev.sku_catalog.length; i++) {
+          prevSkuByKey.set(prev.sku_catalog[i].sku_key, prev.sku_catalog[i]);
         }
+      }
 
-        norm.meta.samsScanAndGo = Math.max(norm.meta.samsScanAndGo, prev.meta.samsScanAndGo);
-        if (norm.samsScanAndGo !== prev.samsScanAndGo && norm.meta.samsScanAndGo <= prev.meta.samsScanAndGo) {
-          norm.meta.samsScanAndGo = Math.max(now, prev.meta.samsScanAndGo + 1);
+      const nextSkuKeys = new Set();
+      for (let i = 0; i < norm.sku_catalog.length; i++) {
+        const sk = norm.sku_catalog[i];
+        nextSkuKeys.add(sk.sku_key);
+        const prevSku = prevSkuByKey.get(sk.sku_key) || null;
+        if (!prevSku) {
+          const delTs = toTimestamp(norm.deleted_sku_keys[sk.sku_key]);
+          if (delTs > 0) {
+            sk.updatedAt = Math.max(now, delTs + 1, sk.updatedAt);
+            delete norm.deleted_sku_keys[sk.sku_key];
+            delete trackedDeletedSkuKeys[sk.sku_key];
+          } else if (sk.updatedAt === 0) {
+            sk.updatedAt = now;
+          }
+        } else if (!skuVisiblyEqual(prevSku, sk)) {
+          if (sk.updatedAt <= prevSku.updatedAt) {
+            sk.updatedAt = Math.max(now, prevSku.updatedAt + 1);
+          }
+        } else if (sk.updatedAt === 0 && prevSku.updatedAt > 0) {
+          sk.updatedAt = prevSku.updatedAt;
         }
+      }
 
-        // Per-store coords & per-zone coordsZones
-        for (let sIdx = 0; sIdx < STORES.length; sIdx++) {
-          const st = STORES[sIdx];
-          norm.meta.coords[st] = Math.max(norm.meta.coords[st], prev.meta.coords[st]);
-          const mergedZoneMeta = Object.assign({}, prev.meta.coordsZones[st], norm.meta.coordsZones[st]);
-          const zKeys = new Set([...Object.keys(prev.coords[st]), ...Object.keys(norm.coords[st])]);
-          zKeys.forEach(function (zid) {
-            const pPt = prev.coords[st][zid];
-            const nPt = norm.coords[st][zid];
-            const changed = !pPt || !nPt || pPt.x !== nPt.x || pPt.y !== nPt.y;
-            if (changed && (!toTimestamp(norm.meta.coordsZones[st][zid]) || toTimestamp(norm.meta.coordsZones[st][zid]) <= toTimestamp(prev.meta.coordsZones[st][zid]))) {
-              mergedZoneMeta[zid] = now;
-            }
-          });
-          norm.meta.coordsZones[st] = mergedZoneMeta;
-
-          // Keyed store maps
-          norm.meta.customDict[st] = diffKeyedMap(
-            prev.customDict[st], norm.customDict[st],
-            prev.meta.customDict[st], norm.meta.customDict[st],
-            now
-          );
-          norm.meta.priceMem[st] = diffKeyedMap(
-            prev.priceMem[st], norm.priceMem[st],
-            prev.meta.priceMem[st], norm.meta.priceMem[st],
-            now
-          );
-          norm.meta.availMem[st] = diffKeyedMap(
-            prev.availMem[st], norm.availMem[st],
-            prev.meta.availMem[st], norm.meta.availMem[st],
-            now
-          );
-        }
-      } else {
-        // First snapshot ever: preserve explicit timestamps, stamp non-empty keyed overrides
-        for (let sIdx = 0; sIdx < STORES.length; sIdx++) {
-          const st = STORES[sIdx];
-          ['customDict', 'priceMem', 'availMem'].forEach(function (mapName) {
-            const mapObj = norm[mapName][st];
-            const metaObj = norm.meta[mapName][st];
-            Object.keys(mapObj).forEach(function (k) {
-              if (!metaObj[k]) metaObj[k] = now;
-            });
-          });
+      if (prev) {
+        for (let i = 0; i < prev.sku_catalog.length; i++) {
+          const oldKey = prev.sku_catalog[i].sku_key;
+          if (!nextSkuKeys.has(oldKey) && !norm.deleted_sku_keys[oldKey]) {
+            norm.deleted_sku_keys[oldKey] = now;
+            trackedDeletedSkuKeys[oldKey] = now;
+          }
         }
       }
 
@@ -1048,14 +1065,20 @@
     function bumpListEpoch(ts) {
       const next = Math.max(toTimestamp(ts) || Date.now(), trackedListEpoch + 1);
       trackedListEpoch = next;
-      trackedDeletedIds = {};
+      trackedDeletedItemIds = {};
       persistMeta();
       return next;
     }
 
     function recordDeletion(itemId, ts) {
       if (typeof itemId !== 'string' || !itemId.trim()) return;
-      trackedDeletedIds[itemId.trim()] = toTimestamp(ts) || Date.now();
+      trackedDeletedItemIds[itemId.trim()] = toTimestamp(ts) || Date.now();
+      persistMeta();
+    }
+
+    function recordSkuDeletion(skuKey, ts) {
+      if (typeof skuKey !== 'string' || !skuKey.trim()) return;
+      trackedDeletedSkuKeys[skuKey.trim()] = toTimestamp(ts) || Date.now();
       persistMeta();
     }
 
@@ -1063,8 +1086,14 @@
       if (!isPlainObject(item)) return item;
       const stamp = toTimestamp(ts) || Date.now();
       item.updatedAt = Math.max(stamp, toTimestamp(item.updatedAt) + 1);
-      if (!toTimestamp(item.createdAt)) item.createdAt = item.updatedAt;
       return item;
+    }
+
+    function touchSku(sku, ts) {
+      if (!isPlainObject(sku)) return sku;
+      const stamp = toTimestamp(ts) || Date.now();
+      sku.updatedAt = Math.max(stamp, toTimestamp(sku.updatedAt) + 1);
+      return sku;
     }
 
     // -------------------------------------------------------------------------
@@ -1133,12 +1162,12 @@
         const serverState = isPlainObject(data.state) ? normalizeState(data.state) : stateToSend;
 
         if (pushGeneration === myGen) {
-          // No newer local edits occurred while PUT was in-flight
           pendingChanges = false;
           pendingState = null;
           lastSnapshot = serverState;
-          trackedListEpoch = Math.max(trackedListEpoch, serverState.listEpoch);
-          trackedDeletedIds = deepClone(serverState.deletedIds);
+          trackedListEpoch = Math.max(trackedListEpoch, serverState.list_epoch);
+          trackedDeletedItemIds = deepClone(serverState.deleted_item_ids);
+          trackedDeletedSkuKeys = deepClone(serverState.deleted_sku_keys);
           persistMeta();
           setSyncState('synced', null);
 
@@ -1151,7 +1180,6 @@
             });
           }
         } else {
-          // Newer local edits arrived while PUT was in-flight -> merge them on top and re-push!
           const combined = mergeStates(pendingState, serverState);
           pendingState = combined;
           lastSnapshot = serverState;
@@ -1315,19 +1343,18 @@
         lastSyncedAt = data.updatedAt || new Date().toISOString();
         if (data.updatedBy) lastUpdatedBy = data.updatedBy;
 
-        // Server KV is empty: seed it if local has any data or pending changes
+        // Server KV is empty: seed it if local has any household data or pending changes
         if (serverRev === 0 || !isPlainObject(data.state)) {
           rev = 0;
           lastSnapshot = deepClone(preparedLocal);
           persistMeta();
+
           const hasLocalContent =
-            preparedLocal.items.length > 0 ||
-            Object.keys(preparedLocal.customDict.costco).length > 0 ||
-            Object.keys(preparedLocal.customDict.sams).length > 0 ||
-            Object.keys(preparedLocal.priceMem.costco).length > 0 ||
-            Object.keys(preparedLocal.priceMem.sams).length > 0 ||
-            Object.keys(preparedLocal.availMem.costco).length > 0 ||
-            Object.keys(preparedLocal.availMem.sams).length > 0;
+            preparedLocal.active_list.length > 0 ||
+            preparedLocal.sku_catalog.length > 0 ||
+            preparedLocal.trip_dates.length > 0 ||
+            Object.keys(preparedLocal.dismissed_routine).length > 0 ||
+            preparedLocal.household.section_order_updated_at > 0;
 
           if (pendingChanges || hasLocalContent) {
             pendingState = deepClone(preparedLocal);
@@ -1348,8 +1375,9 @@
 
         rev = serverRev;
         lastSnapshot = deepClone(merged);
-        trackedListEpoch = Math.max(trackedListEpoch, merged.listEpoch);
-        trackedDeletedIds = deepClone(merged.deletedIds);
+        trackedListEpoch = Math.max(trackedListEpoch, merged.list_epoch);
+        trackedDeletedItemIds = deepClone(merged.deleted_item_ids);
+        trackedDeletedSkuKeys = deepClone(merged.deleted_sku_keys);
 
         if (needsPushBack) {
           pendingState = deepClone(merged);
@@ -1477,7 +1505,8 @@
       pendingState = null;
       lastSnapshot = null;
       trackedListEpoch = 0;
-      trackedDeletedIds = {};
+      trackedDeletedItemIds = {};
+      trackedDeletedSkuKeys = {};
       authRejected = false;
       lastError = null;
       syncStateStr = 'unpaired';
@@ -1517,7 +1546,6 @@
       if (!base && global.location) {
         base = (global.location.origin || '') + (global.location.pathname || '/');
       }
-      // Strip any existing hash fragment on base
       const hashIdx = base.indexOf('#');
       if (hashIdx !== -1) base = base.slice(0, hashIdx);
 
@@ -1671,7 +1699,6 @@
       unbindBrowserEvents();
     }
 
-    // Load persisted metadata immediately on script boot
     loadPersistedMeta();
     if (isPaired()) {
       syncStateStr = isOnline() ? 'synced' : 'offline';
@@ -1679,6 +1706,7 @@
 
     return {
       STORAGE_KEYS: SYNC_STORAGE_KEYS,
+      DEFAULT_SECTION_ORDER: DEFAULT_SECTION_ORDER,
       TOMBSTONE_TTL_MS: TOMBSTONE_TTL_MS,
       init: init,
       stop: stop,
@@ -1701,7 +1729,9 @@
       setDeviceLabel: setDeviceLabel,
       bumpListEpoch: bumpListEpoch,
       recordDeletion: recordDeletion,
+      recordSkuDeletion: recordSkuDeletion,
       touchItem: touchItem,
+      touchSku: touchSku,
       createEngine: createSyncEngine
     };
   }

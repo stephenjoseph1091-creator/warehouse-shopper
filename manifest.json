@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "AisleLooper — Warehouse Club Optimizer",
+  "name": "AisleLooper — Costco Smart Shopping Assistant",
   "short_name": "AisleLooper",
-  "description": "Compare Costco Southlake (#669) vs. Sam's Club Keller and shop the fastest walk-in to walk-out route.",
+  "description": "Costco Southlake (#669) Smart Shopping Assistant — learns your household staples, scans receipts & barcodes on-device, and routes your fastest warehouse loop.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
