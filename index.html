@@ -17,94 +17,71 @@
 <body data-view="draft">
 
   <!-- ===================================================================== -->
-  <!-- SINGLE STICKY HEADER (Warm Glass in Draft/Layout/Catalog · Dark Shop) -->
+  <!-- PERMANENT FROSTED HEADER & ZERO-JUMP 4-TAB NAVIGATION                 -->
   <!-- ===================================================================== -->
-  <header id="appHeader" class="app-header safe-header">
-    <!-- Standard Header Row (Hidden in Shop Mode) -->
-    <div id="headerMainRow" class="header-inner">
-      <div class="brand-wrap">
-        <div id="headerBrandIcon" class="brand-icon" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M8 23V12.5C8 9.46 10.46 7 13.5 7H18.5C21.54 7 24 9.46 24 12.5V23" stroke="#D95D39" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M12.5 16.5L15 19L20 14" stroke="#15803D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-            <circle cx="8" cy="23.5" r="3.1" fill="#0B559C" stroke="#FBF9F5" stroke-width="1.4" />
-            <circle cx="24" cy="23.5" r="3.1" fill="#15803D" stroke="#FBF9F5" stroke-width="1.4" />
-          </svg>
-        </div>
-
-        <div class="brand-text">
-          <div class="brand-title-row">
-            <h1 id="headerTitle" class="brand-title">AisleLooper</h1>
-            <span id="headerStoreBadge" class="brand-badge">Southlake #669</span>
+  <header id="appHeader" class="app-header">
+    <div class="header-glass-bar safe-header">
+      <div id="headerMainRow" class="header-inner">
+        <div class="brand-wrap">
+          <div id="headerBrandIcon" class="brand-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M8 23V12.5C8 9.46 10.46 7 13.5 7H18.5C21.54 7 24 9.46 24 12.5V23" stroke="#D95D39" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M12.5 16.5L15 19L20 14" stroke="#15803D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="8" cy="23.5" r="3.1" fill="#0B559C" stroke="#FBF9F5" stroke-width="1.4" />
+              <circle cx="24" cy="23.5" r="3.1" fill="#15803D" stroke="#FBF9F5" stroke-width="1.4" />
+            </svg>
           </div>
-          <p id="headerSubtitle" class="brand-sub">Costco Smart Shopping Assistant</p>
+
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <h1 id="headerTitle" class="brand-title">AisleLooper</h1>
+              <span id="headerStoreBadge" class="brand-badge">Southlake #669</span>
+            </div>
+            <p id="headerSubtitle" class="brand-sub">Costco Smart Shopping Assistant</p>
+          </div>
         </div>
-      </div>
 
-      <div class="header-actions">
-        <!-- Ambient Family Sync Pill -->
-        <button id="syncStatusBtn" type="button" class="sync-pill is-unpaired" aria-label="Family Sync status">
-          <span id="syncStatusDot" class="sync-dot" aria-hidden="true"></span>
-          <span id="syncStatusLabel" class="sync-pill-label">Pair Phone</span>
-          <span id="syncPendingBadge" class="sync-pending-badge hidden" aria-hidden="true">•</span>
-        </button>
+        <div class="header-actions">
+          <!-- Ambient Family Sync Pill -->
+          <button id="syncStatusBtn" type="button" class="sync-pill is-unpaired" aria-label="Family Sync status">
+            <span id="syncStatusDot" class="sync-dot" aria-hidden="true"></span>
+            <span id="syncStatusLabel" class="sync-pill-label">Pair Phone</span>
+            <span id="syncPendingBadge" class="sync-pending-badge hidden" aria-hidden="true">•</span>
+          </button>
 
-        <!-- On-Device Receipt & Barcode Scanner Trigger -->
-        <button id="openScannerBtn" type="button" class="btn btn-primary btn-scan">
-          <span aria-hidden="true">🧾</span>
-          <span>Scan</span>
-        </button>
+          <!-- On-Device Receipt & Barcode Scanner Trigger (Available on ALL 4 tabs) -->
+          <button id="openScannerBtn" type="button" class="btn btn-primary btn-scan">
+            <span aria-hidden="true">🧾</span>
+            <span>Scan</span>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- Clean 4-Tab Segmented Navigation Bar (Hidden in Shop Mode) -->
+    <!-- Permanent 4-Tab Bar (Fixed iOS bottom bar on <640px, docked header bar on >=640px) -->
     <nav id="mainTabBar" class="main-tab-bar" aria-label="Primary navigation">
       <div class="main-tab-inner" role="tablist">
-        <button id="tabDraftBtn" type="button" role="tab" aria-selected="true" data-view="draft" class="nav-tab-btn is-active">
+        <button id="tabDraftBtn" type="button" role="tab" aria-selected="true" data-view="draft" data-tab="draft" class="nav-tab-btn is-active">
           <span class="nav-tab-ico" aria-hidden="true">📝</span>
           <span class="nav-tab-lbl">Draft</span>
           <span id="tabDraftBadge" class="nav-tab-badge tabular hidden">0</span>
         </button>
-        <button id="tabShopBtn" type="button" role="tab" aria-selected="false" data-view="shop" class="nav-tab-btn">
+        <button id="tabShopBtn" type="button" role="tab" aria-selected="false" data-view="shop" data-tab="shop" class="nav-tab-btn">
           <span class="nav-tab-ico" aria-hidden="true">🛒</span>
           <span class="nav-tab-lbl">Shop</span>
           <span id="tabShopBadge" class="nav-tab-badge tabular hidden">0/0</span>
         </button>
-        <button id="tabLayoutBtn" type="button" role="tab" aria-selected="false" data-view="layout" class="nav-tab-btn">
+        <button id="tabLayoutBtn" type="button" role="tab" aria-selected="false" data-view="layout" data-tab="layout" class="nav-tab-btn">
           <span class="nav-tab-ico" aria-hidden="true">🗺️</span>
-          <span class="nav-tab-lbl">Layout</span>
+          <span class="nav-tab-lbl">Map</span>
         </button>
-        <button id="tabCatalogBtn" type="button" role="tab" aria-selected="false" data-view="catalog" class="nav-tab-btn">
+        <button id="tabCatalogBtn" type="button" role="tab" aria-selected="false" data-view="catalog" data-tab="catalog" class="nav-tab-btn">
           <span class="nav-tab-ico" aria-hidden="true">📦</span>
           <span class="nav-tab-lbl">Catalog</span>
           <span id="tabCatalogBadge" class="nav-tab-badge tabular hidden">0</span>
         </button>
       </div>
     </nav>
-
-    <!-- Warm Charcoal OLED-Friendly Shop Mode Top HUD (Visible ONLY in Shop Mode) -->
-    <div id="shopModeHud" class="shop-hud hidden" aria-label="In-store shopping progress">
-      <div class="shop-hud-top">
-        <div class="shop-hud-left">
-          <span id="shopHudStoreChip" class="shop-store-chip">Costco Southlake</span>
-          <button id="shopHudSyncBtn" type="button" class="hud-sync-btn hidden" aria-label="Family Sync status">
-            <span id="shopHudSyncDot" class="sync-dot" aria-hidden="true"></span>
-          </button>
-          <span id="hudProgressText" class="shop-hud-progress-text tabular">0 / 0</span>
-        </div>
-        <div class="shop-hud-totals tabular">
-          <span id="hudInCartTotal" class="shop-hud-incart">$0.00</span>
-          <span class="shop-hud-est"> / <span id="hudEstTotal">$0.00</span></span>
-        </div>
-      </div>
-      <div class="hud-progress-track">
-        <div id="hudProgressBar" class="hud-progress-fill" style="width: 0%"></div>
-      </div>
-      <div class="shop-hud-bottom">
-        <div id="hudStopsSummary" class="shop-hud-stops tabular">0 stops left</div>
-        <span id="hudLoopTag" class="shop-hud-mode-tag">Southlake #669 Loop</span>
-      </div>
-    </div>
   </header>
 
   <!-- ===================================================================== -->
@@ -242,7 +219,45 @@
   <main id="shopView" class="view-main safe-main hidden" aria-label="Shop Mode">
     <div class="view-container shop-container">
 
-      <!-- Collapsible In-Store Smart Quick-Add Bar (Toggled via Bottom Dock + Add) -->
+      <!-- Compact In-View Warm Charcoal Shop Trip Strip -->
+      <section id="shopTripStrip" class="shop-trip-strip" aria-label="In-store shopping progress">
+        <div class="shop-strip-top">
+          <div class="shop-strip-left">
+            <span id="hudProgressText" class="shop-hud-progress-text tabular">0 / 0</span>
+            <span class="shop-strip-sep" aria-hidden="true">&middot;</span>
+            <span id="hudStopsSummary" class="shop-hud-stops tabular">0 stops left</span>
+          </div>
+          <div class="shop-hud-totals tabular">
+            <span id="hudInCartTotal" class="shop-hud-incart">$0.00</span>
+            <span class="shop-hud-est"> / <span id="hudEstTotal">$0.00</span></span>
+          </div>
+        </div>
+
+        <div class="hud-progress-track">
+          <div id="hudProgressBar" class="hud-progress-fill" style="width: 0%"></div>
+        </div>
+
+        <div class="shop-strip-actions">
+          <button id="shopAddToggleBtn" type="button" class="shop-pill-btn">
+            <span aria-hidden="true">＋</span>
+            <span>Add</span>
+          </button>
+          <button id="shopMiniMapBtn" type="button" class="shop-pill-btn">
+            <span aria-hidden="true">🗺️</span>
+            <span>Map</span>
+          </button>
+          <button id="shopHideDoneBtn" type="button" class="shop-pill-btn">
+            <span aria-hidden="true">✓</span>
+            <span id="shopHideDoneLabel">Hide Done</span>
+          </button>
+          <button id="shopFinishTripBtn" type="button" class="shop-pill-btn shop-pill-finish">
+            <span aria-hidden="true">✅</span>
+            <span>Finish Trip</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Collapsible In-Store Smart Quick-Add Bar -->
       <section id="shopQuickAddWrap" class="card-panel shop-quick-add-card hidden" aria-label="In-store quick add">
         <div class="search-field-wrap">
           <form id="shopQuickAddForm" class="smart-search-form" autocomplete="off">
@@ -260,6 +275,19 @@
         </div>
       </section>
 
+      <!-- Collapsible Shop Mini-Map (Active Trip Stops on Southlake #669 Floor Plan) -->
+      <section id="shopMiniMapCard" class="card-panel map-card shop-mini-map-card hidden" aria-label="Active Costco Southlake shopping map">
+        <div class="map-mini-head">
+          <span class="map-mini-title">🗺️ Southlake #669 Active Loop</span>
+          <span id="shopMiniMapHint" class="map-mini-hint">Tap any pin to jump to stop</span>
+        </div>
+        <div id="shopMapCanvas" class="map-canvas">
+          <div id="shopMapBaseLayer" class="map-base-layer"></div>
+          <svg id="shopMapRouteSvg" class="map-route-svg" viewBox="0 0 1000 688" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+          <div id="shopMapPinLayer" class="map-pin-layer"></div>
+        </div>
+      </section>
+
       <!-- Empty Shop State -->
       <div id="shopEmptyState" class="empty-state-box hidden">
         <div class="empty-state-title">Your shopping list is empty.</div>
@@ -274,19 +302,49 @@
   </main>
 
   <!-- ===================================================================== -->
-  <!-- VIEW 3: CONFIGURABLE DRAG-AND-DROP WAREHOUSE LAYOUT                   -->
+  <!-- VIEW 3: INTERACTIVE SOUTHLAKE #669 FLOOR PLAN & WALK-ORDER LAYOUT     -->
   <!-- ===================================================================== -->
-  <main id="layoutView" class="view-main safe-main hidden" aria-label="Warehouse Walk-Order Layout">
+  <main id="layoutView" class="view-main safe-main hidden" aria-label="Warehouse Map and Walk-Order Layout">
     <div class="view-container">
+
+      <!-- Interactive Costco Southlake (#669) Architectural Visual Floor Plan -->
+      <section id="warehouseMapCard" class="card-panel map-card" aria-label="Southlake #669 Floor Plan">
+        <div class="panel-head-row map-card-head">
+          <div class="panel-head-text">
+            <h2 class="panel-title">🗺️ Southlake #669 Floor Plan</h2>
+            <p class="panel-sub">Live animated walk loop &mdash; tap a pin to see staples &amp; jump to its stop below.</p>
+          </div>
+          <div class="map-head-actions">
+            <button id="calibrateMapBtn" type="button" class="btn btn-secondary btn-sm">📍 Calibrate Pins</button>
+            <button id="resetLayoutOrderBtn" type="button" class="btn btn-secondary btn-sm">Reset Default</button>
+          </div>
+        </div>
+
+        <div id="mapCalibrateBanner" class="map-calibrate-banner hidden" role="status">
+          <span class="map-calibrate-copy">📍 <strong>Calibrate Mode:</strong> Drag any pin (or tap pin, then tap map) to place it.</span>
+          <button id="resetMapPinsBtn" type="button" class="btn btn-secondary btn-sm">Reset Pins</button>
+        </div>
+
+        <div id="mainMapCanvas" class="map-canvas">
+          <div id="mainMapBaseLayer" class="map-base-layer"></div>
+          <svg id="mainMapRouteSvg" class="map-route-svg" viewBox="0 0 1000 688" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+          <div id="mainMapPinLayer" class="map-pin-layer"></div>
+        </div>
+
+        <div id="mapZoneDetailBar" class="map-zone-detail-bar" role="status">
+          Tap any numbered pin on the floor plan to inspect its zone staples.
+        </div>
+      </section>
+
+      <!-- Drag-and-Drop Walk-Order List (Live-Linked to Floor Plan) -->
       <section class="card-panel layout-card">
         <div class="panel-head-row">
           <div class="panel-head-text">
-            <h2 class="panel-title">🗺️ Southlake #669 Walk Order</h2>
+            <h2 class="panel-title">Walk-Order Stops (1&ndash;12)</h2>
             <p class="panel-sub">
-              Drag the <strong>⠿</strong> handle or tap arrows to match your Costco walk loop. Shop Mode re-sorts immediately and syncs to your spouse.
+              Drag the <strong>⠿</strong> handle or tap arrows to match your Costco walk loop. Floor plan &amp; Shop Mode update immediately.
             </p>
           </div>
-          <button id="resetLayoutOrderBtn" type="button" class="btn btn-secondary btn-sm">Reset Default</button>
         </div>
 
         <div id="layoutZoneList" class="layout-zone-list" role="list" aria-label="Costco warehouse zones in walk order"></div>
@@ -312,7 +370,7 @@
           id="catalogSearchInput"
           type="search"
           class="text-input catalog-search-input"
-          placeholder="Filter learned items, brands, or sections..."
+          placeholder="Filter learned items, item #s, brands, or sections..."
           autocomplete="off"
           aria-label="Filter catalog items"
         />
@@ -339,30 +397,6 @@
   </main>
 
   <!-- ===================================================================== -->
-  <!-- SHOP MODE FIXED BOTTOM THUMB DOCK (Warm Charcoal Translucent Glass)   -->
-  <!-- ===================================================================== -->
-  <nav id="shopBottomDock" class="shop-bottom-dock hidden" aria-label="In-store quick controls">
-    <div class="shop-dock-inner">
-      <button id="dockAddBtn" type="button" class="dock-btn">
-        <span class="dock-ico" aria-hidden="true">＋</span>
-        <span>Add</span>
-      </button>
-      <button id="dockHideDoneBtn" type="button" class="dock-btn">
-        <span class="dock-ico" aria-hidden="true">✓</span>
-        <span id="dockHideDoneLabel">Hide Done</span>
-      </button>
-      <button id="dockFinishTripBtn" type="button" class="dock-btn dock-btn-finish">
-        <span class="dock-ico" aria-hidden="true">✅</span>
-        <span>Finish Trip</span>
-      </button>
-      <button id="dockDraftBtn" type="button" class="dock-btn">
-        <span class="dock-ico" aria-hidden="true">📝</span>
-        <span>Draft</span>
-      </button>
-    </div>
-  </nav>
-
-  <!-- ===================================================================== -->
   <!-- MODAL 1: ON-DEVICE RECEIPT & BARCODE SCANNER                          -->
   <!-- ===================================================================== -->
   <div id="scannerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="scannerModalTitle">
@@ -383,7 +417,7 @@
         <!-- Privacy Assurance Banner -->
         <div class="privacy-banner" role="note">
           <span aria-hidden="true">🔒</span>
-          <span><strong>Private &amp; Ephemeral</strong> &mdash; receipt photos are read in memory and never stored.</span>
+          <span><strong>Private &amp; Ephemeral</strong> &mdash; receipt &amp; barcode photos are read in memory and never stored.</span>
         </div>
 
         <!-- Scanner Mode Segmented Switch -->
@@ -396,6 +430,15 @@
         <div id="scannerReceiptPanel" class="scanner-panel">
           <!-- Step 1: 1-Tap Receipt Photo Capture (Primary) + Offline Text Fallback -->
           <div id="receiptInputStep" class="scanner-step">
+            <!-- Inline Pairing Notice when unpaired (shown BEFORE launching camera) -->
+            <div id="receiptPairNotice" class="pair-notice-banner hidden" role="note">
+              <div class="pair-notice-text">
+                <strong>Pair Phone to unlock AI Photo Scan</strong>
+                <span>Enter your Family Sync Key once for 1-tap photo scanning, or paste receipt text offline below.</span>
+              </div>
+              <button id="receiptOpenPairBtn" type="button" class="btn btn-ink btn-sm">Pair Phone</button>
+            </div>
+
             <label id="receiptSnapHeroLabel" class="receipt-snap-hero">
               <span class="receipt-snap-icon" aria-hidden="true">📸</span>
               <span class="receipt-snap-copy">
@@ -448,7 +491,7 @@
                 <label for="receiptDateInput" class="field-label">Purchase Date</label>
                 <input id="receiptDateInput" type="date" class="text-input date-input" />
               </div>
-              <button id="receiptBackToInputBtn" type="button" class="btn btn-secondary btn-sm">← Edit Text</button>
+              <button id="receiptBackToInputBtn" type="button" class="btn btn-secondary btn-sm">← Rescan / Edit</button>
             </div>
 
             <!-- Auto-Matched Known SKUs Summary -->
@@ -477,21 +520,29 @@
                 <span aria-hidden="true">📷</span>
                 <span>Start Live Scanner</span>
               </button>
-              <button id="stopCameraScanBtn" type="button" class="btn btn-secondary btn-sm hidden">Stop Camera</button>
               <label class="btn btn-secondary btn-sm">
                 <span aria-hidden="true">📸</span>
                 <span>Snap Barcode</span>
                 <input id="barcodePhotoInput" type="file" accept="image/*" class="hidden" />
               </label>
             </div>
+
             <div id="barcodeViewport" class="barcode-viewport hidden">
               <video id="barcodeVideo" class="barcode-video" playsinline autoplay muted></video>
               <div class="barcode-reticle" aria-hidden="true">
                 <div class="barcode-laser"></div>
               </div>
             </div>
+
+            <!-- Active Live Camera Controls (Shown ONLY while live camera is running) -->
+            <div id="barcodeLiveControls" class="camera-live-controls hidden">
+              <button id="stopCameraScanBtn" type="button" class="btn btn-secondary btn-sm">Stop Camera</button>
+              <button id="barcodeZoomBtn" type="button" class="btn btn-secondary btn-sm hidden">🔍 1.6×</button>
+              <button id="snapCameraFrameBtn" type="button" class="btn btn-terracotta-soft btn-sm">📸 Snap Frame</button>
+            </div>
+
             <p id="barcodeCameraStatus" class="camera-status-text">
-              Scan any UPC, EAN, or Costco variable-weight meat barcode directly in Safari (works offline), snap a barcode photo, or enter digits below.
+              Scan any UPC, EAN, Code-128, or Costco meat barcode offline via ZXing, snap a photo (with AI Vision fallback), or enter digits below.
             </p>
           </div>
 
@@ -716,7 +767,7 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- INTERACTIVE TOAST (Supports 4-Second Undo & SW Update Reload)         -->
+  <!-- INTERACTIVE TOAST (Supports 4-Second Undo)                            -->
   <!-- ===================================================================== -->
   <div id="toast" class="toast-wrap" role="status" aria-live="polite">
     <div class="toast-pill">
@@ -729,6 +780,7 @@
   <script src="./layout.js"></script>
   <script src="./habits.js"></script>
   <script src="./ingestion.js"></script>
+  <script src="./vendor/zxing-reader.iife.js"></script>
   <script src="./barcode.js"></script>
   <script src="./sync.js"></script>
   <script src="./app.js"></script>

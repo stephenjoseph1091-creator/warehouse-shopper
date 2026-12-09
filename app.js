@@ -1,7 +1,7 @@
 // =============================================================================
 // AisleLooper — Costco Smart Shopping Assistant (v2 Controller)
 // Offline-First Static PWA · Zero External Dependencies
-// Integrates: ClubShopper.Layout, .Habits, .Ingestion, .Sync
+// Integrates: ClubShopper.Layout, .Habits, .Ingestion, .Barcode, .Sync
 // =============================================================================
 
 (function (global) {
@@ -44,6 +44,7 @@
     list_epoch: 0,
     activeView: 'draft', // 'draft' | 'shop' | 'layout' | 'catalog'
     hideDoneInShop: false,
+    showShopMiniMap: false,
     catalogFilter: 'all', // 'all' | 'routine' | 'due' | 'brand'
     catalogQuery: ''
   };
@@ -62,18 +63,23 @@
   let toastTimer = null;
   let toastActionHandler = null;
   let wakeLockSentinel = null;
+  let swRegistration = null;
 
   // Scanner transient state
   let scannerMode = 'receipt'; // 'receipt' | 'barcode'
   let parsedReceiptState = null; // { purchase_date, matched, learnRows }
   let receiptPhotoObjectUrl = null;
-  let cameraStream = null;
-  let cameraScanActive = false;
-  let cameraScanTimer = null;
+  let barcodeScannerInst = null;
   let lastBarcodeLookup = null;
+  let barcodeSectionTouched = false;
 
-  // Pointer drag state for Layout view
+  // Interactive Map & Layout Drag state
   let layoutDragState = null;
+  let selectedMapSectionId = null;
+  let isCalibratingMap = false;
+  let calibratingSelectedPinId = null;
+  let mapPinDragState = null;
+  let shopFlashTimer = null;
 
   // ---------------------------------------------------------------------------
   // 2. SAFE UTILITIES & STORAGE PERSISTENCE
@@ -86,7 +92,9 @@
       default_warehouse: base.default_warehouse || 'Southlake_TX',
       warehouse_label: base.warehouse_label || 'Costco Southlake (#669)',
       section_order: Layout.normalizeSectionOrder(base.section_order),
-      section_order_updated_at: Number(base.section_order_updated_at) || 0
+      section_order_updated_at: Number(base.section_order_updated_at) || 0,
+      section_coords: Layout.normalizeSectionCoords(base.section_coords),
+      section_coords_updated_at: Number(base.section_coords_updated_at) || 0
     };
   }
 
@@ -103,16 +111,15 @@
       .replace(/'/g, '&#39;');
   }
 
+  function on(node, eventName, handler, opts) {
+    if (node && typeof node.addEventListener === 'function') {
+      node.addEventListener(eventName, handler, opts);
+    }
+  }
+
   function formatMoney(val) {
     if (val === null || val === undefined || val === '' || !Number.isFinite(Number(val))) {
       return '$0.00';
-    }
-    return '$' + Number(val).toFixed(2);
-  }
-
-  function formatNullablePrice(val) {
-    if (val === null || val === undefined || val === '' || !Number.isFinite(Number(val))) {
-      return 'Add $';
     }
     return '$' + Number(val).toFixed(2);
   }
@@ -137,6 +144,19 @@
     return null;
   }
 
+  function findSkuByNormalizedName(displayName) {
+    const normTarget = Ingestion.singularizeKey(Ingestion.normalizeKey(displayName));
+    if (!normTarget) return null;
+    for (let i = 0; i < state.sku_catalog.length; i++) {
+      const sku = state.sku_catalog[i];
+      if (!sku) continue;
+      if (Ingestion.singularizeKey(Ingestion.normalizeKey(sku.display_name)) === normTarget) {
+        return sku;
+      }
+    }
+    return null;
+  }
+
   function isSkuInActiveList(skuKey, displayName) {
     const normTarget = displayName ? Ingestion.singularizeKey(Ingestion.normalizeKey(displayName)) : '';
     for (let i = 0; i < state.active_list.length; i++) {
@@ -148,6 +168,14 @@
       }
     }
     return false;
+  }
+
+  function getStoredSyncKey() {
+    try {
+      return String(safeLsGet(Layout.STORAGE_KEYS.SYNC_KEY) || '').trim();
+    } catch (e) {
+      return '';
+    }
   }
 
   function recomputeCatalogRatios() {
@@ -221,6 +249,7 @@
             state.activeView = ui.activeView;
           }
           state.hideDoneInShop = Boolean(ui.hideDoneInShop);
+          state.showShopMiniMap = Boolean(ui.showShopMiniMap);
           if (ui.dismissed_routine && typeof ui.dismissed_routine === 'object') {
             state.dismissed_routine = ui.dismissed_routine;
           }
@@ -246,6 +275,7 @@
     safeLsSet(K.UI_STATE, JSON.stringify({
       activeView: state.activeView,
       hideDoneInShop: state.hideDoneInShop,
+      showShopMiniMap: state.showShopMiniMap,
       dismissed_routine: state.dismissed_routine,
       list_epoch: state.list_epoch,
       catalogFilter: state.catalogFilter
@@ -304,12 +334,10 @@
 
   function cacheDom() {
     const ids = [
-      'themeColorMeta', 'appHeader', 'headerMainRow', 'mainTabBar', 'shopModeHud',
+      'themeColorMeta', 'appHeader', 'headerMainRow', 'mainTabBar',
       'syncStatusBtn', 'syncStatusDot', 'syncStatusLabel', 'syncPendingBadge',
       'openScannerBtn', 'tabDraftBtn', 'tabShopBtn', 'tabLayoutBtn', 'tabCatalogBtn',
       'tabDraftBadge', 'tabShopBadge', 'tabCatalogBadge',
-      'shopHudSyncBtn', 'shopHudSyncDot', 'hudProgressText', 'hudInCartTotal',
-      'hudEstTotal', 'hudProgressBar', 'hudStopsSummary',
       'draftView', 'shopView', 'layoutView', 'catalogView',
       'smartSearchForm', 'smartSearchInput', 'smartSearchClearBtn', 'autocompleteList',
       'actionScanReceiptBtn', 'actionScanBarcodeBtn', 'actionPasteNotesBtn',
@@ -317,22 +345,28 @@
       'dueSoonCard', 'dueSoonChips', 'draftSectionsWrap',
       'routineCountBadge', 'routineList', 'adHocCountBadge', 'adHocList', 'clearAdHocBtn',
       'launchShopWrap', 'startShopLoopBtn', 'startShopLoopLabel', 'draftEstSummary', 'draftResetListBtn',
+      'shopTripStrip', 'hudProgressText', 'hudStopsSummary', 'hudInCartTotal', 'hudEstTotal', 'hudProgressBar',
+      'shopAddToggleBtn', 'shopMiniMapBtn', 'shopHideDoneBtn', 'shopHideDoneLabel', 'shopFinishTripBtn',
       'shopQuickAddWrap', 'shopQuickAddForm', 'shopQuickAddInput', 'shopAutocompleteList',
-      'shopEmptyState', 'shopEmptyGoDraftBtn', 'shopStopsContainer', 'shopBottomDock',
-      'dockAddBtn', 'dockHideDoneBtn', 'dockHideDoneLabel', 'dockFinishTripBtn', 'dockDraftBtn',
-      'layoutZoneList', 'resetLayoutOrderBtn',
+      'shopMiniMapCard', 'shopMiniMapHint', 'shopMapCanvas', 'shopMapBaseLayer', 'shopMapRouteSvg', 'shopMapPinLayer',
+      'shopEmptyState', 'shopEmptyGoDraftBtn', 'shopStopsContainer',
+      'warehouseMapCard', 'calibrateMapBtn', 'resetLayoutOrderBtn', 'mapCalibrateBanner', 'resetMapPinsBtn',
+      'mainMapCanvas', 'mainMapBaseLayer', 'mainMapRouteSvg', 'mainMapPinLayer', 'mapZoneDetailBar',
+      'layoutZoneList',
       'catalogSummaryMeta', 'catalogAddViaScanBtn', 'catalogSearchInput', 'catalogFilterBar',
       'catalogEmptyState', 'catalogEmptyScanBtn', 'catalogEmptySeedBtn', 'catalogList',
       'scannerModal', 'closeScannerModalBtn', 'scannerTabReceipt', 'scannerTabBarcode',
       'scannerReceiptPanel', 'scannerBarcodePanel',
-      'receiptInputStep', 'receiptResultsStep', 'pasteReceiptClipboardBtn', 'receiptPhotoInput',
+      'receiptInputStep', 'receiptResultsStep', 'receiptPairNotice', 'receiptOpenPairBtn',
+      'pasteReceiptClipboardBtn', 'receiptPhotoInput',
       'receiptSnapHeroLabel', 'receiptPhotoPreviewWrap', 'receiptPhotoPreviewImg',
       'receiptScanStatusWrap', 'receiptScanStatusTitle', 'receiptScanStatusSub',
       'receiptTextFallback', 'receiptTextarea',
       'loadSampleReceiptBtn', 'parseReceiptBtn', 'receiptDateInput', 'receiptBackToInputBtn',
       'receiptMatchedSummary', 'receiptLearnWrap', 'receiptLearnTitle', 'receiptLearnList', 'saveReceiptBtn',
-      'startCameraScanBtn', 'stopCameraScanBtn', 'barcodePhotoInput',
-      'barcodeViewport', 'barcodeVideo', 'barcodeCameraStatus',
+      'startCameraScanBtn', 'barcodePhotoInput',
+      'barcodeViewport', 'barcodeVideo', 'barcodeLiveControls',
+      'stopCameraScanBtn', 'barcodeZoomBtn', 'snapCameraFrameBtn', 'barcodeCameraStatus',
       'manualBarcodeForm', 'manualBarcodeInput', 'barcodeResultWrap',
       'pasteModal', 'closePasteModalBtn', 'pasteModalClipboardBtn', 'pasteModalFileInput',
       'pasteModalTextarea', 'pasteModalAppendBtn', 'pasteModalReplaceBtn',
@@ -365,12 +399,14 @@
     toastActionHandler = null;
 
     if (actionOpts && typeof actionOpts.onClick === 'function') {
-      el.toastActionBtn.textContent = actionOpts.label || 'Undo';
-      el.toastActionBtn.classList.remove('hidden');
+      if (el.toastActionBtn) {
+        el.toastActionBtn.textContent = actionOpts.label || 'Undo';
+        el.toastActionBtn.classList.remove('hidden');
+      }
       el.toast.classList.add('is-interactive');
       toastActionHandler = actionOpts.onClick;
     } else {
-      el.toastActionBtn.classList.add('hidden');
+      if (el.toastActionBtn) el.toastActionBtn.classList.add('hidden');
       el.toast.classList.remove('is-interactive');
     }
 
@@ -418,7 +454,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. WEEKLY DRAFT COMPUTATION & VIEW SWITCHING
+  // 5. WEEKLY DRAFT COMPUTATION & ZERO-JUMP VIEW SWITCHING
   // ---------------------------------------------------------------------------
 
   function refreshWeeklyDraft(opts) {
@@ -434,13 +470,11 @@
       state.active_list = draft.activeList;
       lastDraftResult = draft;
     } else {
-      // Re-attach urgency metadata cleanly without auto-adding new items
       const metaDraft = Habits.buildWeeklyDraft(
         state.sku_catalog,
         state.active_list,
         state.dismissed_routine
       );
-      // Keep only items already in state.active_list
       const existingIds = new Set(state.active_list.map(function (it) { return it.item_id; }));
       lastDraftResult = {
         activeList: state.active_list,
@@ -459,23 +493,18 @@
     state.activeView = viewName;
     editingShopPriceId = null;
 
-    const isShop = viewName === 'shop';
-    document.body.setAttribute('data-view', viewName);
-    document.body.classList.toggle('is-shop-mode', isShop);
-
-    if (el.themeColorMeta) {
-      el.themeColorMeta.setAttribute('content', isShop ? '#1C1917' : '#F6F4EF');
+    if (viewName !== 'layout' && isCalibratingMap) {
+      isCalibratingMap = false;
+      calibratingSelectedPinId = null;
     }
-    if (el.appHeader) el.appHeader.classList.toggle('is-shop-header', isShop);
-    if (el.headerMainRow) el.headerMainRow.classList.toggle('hidden', isShop);
-    if (el.mainTabBar) el.mainTabBar.classList.toggle('hidden', isShop);
-    if (el.shopModeHud) el.shopModeHud.classList.toggle('hidden', !isShop);
-    if (el.shopBottomDock) el.shopBottomDock.classList.toggle('hidden', !isShop);
 
-    el.draftView.classList.toggle('hidden', viewName !== 'draft');
-    el.shopView.classList.toggle('hidden', viewName !== 'shop');
-    el.layoutView.classList.toggle('hidden', viewName !== 'layout');
-    el.catalogView.classList.toggle('hidden', viewName !== 'catalog');
+    // Zero-Jump Native iOS Navigation: NEVER hides header, NEVER flips theme-color or dark chrome!
+    document.body.setAttribute('data-view', viewName);
+
+    if (el.draftView) el.draftView.classList.toggle('hidden', viewName !== 'draft');
+    if (el.shopView) el.shopView.classList.toggle('hidden', viewName !== 'shop');
+    if (el.layoutView) el.layoutView.classList.toggle('hidden', viewName !== 'layout');
+    if (el.catalogView) el.catalogView.classList.toggle('hidden', viewName !== 'catalog');
 
     const tabBtns = [el.tabDraftBtn, el.tabShopBtn, el.tabLayoutBtn, el.tabCatalogBtn];
     for (let i = 0; i < tabBtns.length; i++) {
@@ -486,12 +515,12 @@
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     }
 
-    if (isShop) {
+    if (viewName === 'shop') {
       requestWakeLock();
     } else {
       releaseWakeLock();
       if (el.shopQuickAddWrap) el.shopQuickAddWrap.classList.add('hidden');
-      if (el.dockAddBtn) el.dockAddBtn.classList.remove('is-active');
+      if (el.shopAddToggleBtn) el.shopAddToggleBtn.classList.remove('is-active');
     }
 
     persistState();
@@ -515,7 +544,7 @@
   }
 
   function addOrIncrementActiveItem(newItem) {
-    const now = Date.now();
+    const now = Math.max(Date.now(), state.list_epoch || 0);
     const normNew = Ingestion.singularizeKey(Ingestion.normalizeKey(newItem.display_name));
 
     for (let i = 0; i < state.active_list.length; i++) {
@@ -551,7 +580,6 @@
       updatedAt: now
     };
 
-    // If re-adding a previously dismissed routine staple, clear its dismissal
     if (item.sku_key && state.dismissed_routine[item.sku_key]) {
       state.dismissed_routine = Habits.restoreDismissedRoutine(state.dismissed_routine, item.sku_key);
     }
@@ -560,7 +588,7 @@
     return { item: item, merged: false };
   }
 
-  function addFreeTextSingleItem(rawText, sourceContext) {
+  function addFreeTextSingleItem(rawText) {
     const clean = String(rawText || '').trim();
     if (!clean) return false;
 
@@ -650,17 +678,20 @@
       state.sku_catalog = res.skuCatalog;
       item.list_category = res.isPinned ? 'routine_staple' : 'ad_hoc';
       item.updatedAt = now;
+      if (res.isPinned && state.dismissed_routine[item.sku_key]) {
+        state.dismissed_routine = Habits.restoreDismissedRoutine(state.dismissed_routine, item.sku_key);
+      }
       recomputeCatalogRatios();
       refreshWeeklyDraft({ skipAutoAdd: true });
       saveAndSync();
       renderAll();
       showToast(res.isPinned ? '📌 Pinned "' + item.display_name + '" to Routine' : 'Unpinned "' + item.display_name + '"');
     } else {
-      // Promote ad-hoc item into sku_catalog with is_pinned_routine: true!
-      const newKey = item.sku_key || makeSkuKeyFromName(item.display_name);
-      const existing = findSkuByKey(newKey);
+      const existingByName = findSkuByNormalizedName(item.display_name);
+      const newKey = existingByName ? existingByName.sku_key : (item.sku_key || makeSkuKeyFromName(item.display_name));
+      const existing = existingByName || findSkuByKey(newKey);
       if (existing) {
-        const res = Habits.togglePinRoutine(state.sku_catalog, newKey, true);
+        const res = Habits.togglePinRoutine(state.sku_catalog, existing.sku_key, true);
         state.sku_catalog = res.skuCatalog;
       } else {
         state.sku_catalog.push({
@@ -681,6 +712,9 @@
       item.sku_key = newKey;
       item.list_category = 'routine_staple';
       item.updatedAt = now;
+      if (state.dismissed_routine[newKey]) {
+        state.dismissed_routine = Habits.restoreDismissedRoutine(state.dismissed_routine, newKey);
+      }
       recomputeCatalogRatios();
       refreshWeeklyDraft({ skipAutoAdd: true });
       saveAndSync();
@@ -747,6 +781,7 @@
     const item = state.active_list.find(function (it) { return it.item_id === itemId; });
     if (!item) return;
 
+    editingShopPriceId = null;
     const nextChecked = !Boolean(item.is_checked_off);
     item.is_checked_off = nextChecked;
     item.updatedAt = now;
@@ -804,7 +839,7 @@
     editingShopPriceId = null;
     saveAndSync();
     renderAll();
-    showToast(item.est_price !== null ? 'Price saved: ' + formatMoney(item.est_price) : 'Price cleared');
+    showToast(item.est_price !== null ? 'Unit price saved: ' + formatMoney(item.est_price) : 'Price cleared');
   }
 
   function moveLayoutSection(fromIndex, toIndex) {
@@ -834,8 +869,388 @@
     );
   }
 
+  function resetMapPinsToDefault() {
+    const snap = captureUndoSnapshot();
+    state.household.section_coords = Layout.normalizeSectionCoords(null);
+    state.household.section_coords_updated_at = Date.now();
+    calibratingSelectedPinId = null;
+    saveAndSync();
+    renderAll();
+    showToast(
+      'Reset floor plan pins to Southlake #669 defaults',
+      {
+        label: 'Undo',
+        onClick: function () {
+          restoreUndoSnapshot(snap, 'Restored custom pin positions');
+        }
+      },
+      4200
+    );
+  }
+
   // ---------------------------------------------------------------------------
-  // 7. AUTOCOMPLETE DROPDOWN RENDERING (DRAFT + SHOP MODE)
+  // 7. INTERACTIVE COSTCO SOUTHLAKE (#669) VISUAL FLOOR PLAN & MINI-MAP
+  // ---------------------------------------------------------------------------
+
+  function buildRouteOverlaySvg(points, idPrefix) {
+    const markerId = 'routeArrow-' + idPrefix;
+    if (!points || points.length < 2) return '';
+
+    const coords = points.map(function (pt) {
+      return { x: Number((pt.x * 10).toFixed(1)), y: Number((pt.y * 6.88).toFixed(1)) };
+    });
+
+    let d = 'M ' + coords[0].x + ' ' + coords[0].y;
+    for (let i = 1; i < coords.length; i++) {
+      d += ' L ' + coords[i].x + ' ' + coords[i].y;
+    }
+
+    let chevrons = '';
+    for (let i = 0; i < coords.length - 1; i++) {
+      const a = coords[i];
+      const b = coords[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 42) continue;
+      const midX = a.x + dx * 0.52;
+      const midY = a.y + dy * 0.52;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const x1 = (midX - ux * 6).toFixed(1);
+      const y1 = (midY - uy * 6).toFixed(1);
+      const x2 = (midX + ux * 4).toFixed(1);
+      const y2 = (midY + uy * 4).toFixed(1);
+      chevrons += '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#D95D39" stroke-width="2.6" marker-end="url(#' + markerId + ')" />';
+    }
+
+    const startPt = coords[0];
+    const endPt = coords[coords.length - 1];
+
+    return (
+      '<defs>' +
+        '<marker id="' + markerId + '" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">' +
+          '<path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D95D39" />' +
+        '</marker>' +
+      '</defs>' +
+      '<path d="' + d + '" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" opacity="0.88" />' +
+      '<path d="' + d + '" class="map-route-dash" fill="none" stroke="#D95D39" stroke-width="3.6" stroke-dasharray="10 6" stroke-linecap="round" stroke-linejoin="round" />' +
+      chevrons +
+      '<circle cx="' + startPt.x + '" cy="' + startPt.y + '" r="6" fill="#0B559C" stroke="#FFFFFF" stroke-width="2.5" />' +
+      '<circle cx="' + endPt.x + '" cy="' + endPt.y + '" r="6" fill="#15803D" stroke="#FFFFFF" stroke-width="2.5" />'
+    );
+  }
+
+  function renderWarehouseMap(opts) {
+    if (!opts || !opts.baseEl || !opts.routeSvgEl || !opts.pinLayerEl) return;
+    const mode = opts.mode === 'shop' ? 'shop' : 'main';
+    const idPrefix = opts.idPrefix || mode;
+
+    // Cache static architectural floor plan SVG once per canvas
+    if (opts.baseEl.getAttribute('data-svg-ready') !== idPrefix) {
+      opts.baseEl.innerHTML = Layout.getCostcoSouthlakeSvg(idPrefix);
+      opts.baseEl.setAttribute('data-svg-ready', idPrefix);
+    }
+
+    const coords = Layout.normalizeSectionCoords(state.household.section_coords);
+    const anchors = Layout.SOUTHLAKE_ANCHORS;
+
+    if (mode === 'main') {
+      const order = Layout.normalizeSectionOrder(opts.orderOverride || state.household.section_order);
+      const routePts = [anchors.ENTRANCE];
+      for (let i = 0; i < order.length; i++) {
+        routePts.push(coords[order[i]]);
+      }
+      routePts.push(anchors.CHECKOUT);
+      opts.routeSvgEl.innerHTML = buildRouteOverlaySvg(routePts, idPrefix);
+
+      let pinsHtml = '';
+      for (let i = 0; i < order.length; i++) {
+        const secId = order[i];
+        const sec = Layout.getSectionMeta(secId);
+        const pt = coords[secId];
+        const isSelected = isCalibratingMap
+          ? calibratingSelectedPinId === secId
+          : selectedMapSectionId === secId;
+        const cls = [
+          'map-pin',
+          i === 0 ? 'is-stop-1' : '',
+          sec.cold ? 'is-cold' : '',
+          isSelected ? 'is-selected' : ''
+        ].filter(Boolean).join(' ');
+
+        pinsHtml += '<button type="button" class="' + cls + '" data-map-pin="' + escapeHtml(secId) + '" style="left:' + pt.x + '%;top:' + pt.y + '%;" aria-label="Stop ' + (i + 1) + ': ' + escapeHtml(sec.name) + '">' +
+          '<span class="map-pin-num tabular">' + (i + 1) + '</span>' +
+          '<span class="map-pin-ico" aria-hidden="true">' + escapeHtml(sec.icon) + '</span>' +
+          '<span class="map-pin-label">' + escapeHtml(sec.short) + '</span>' +
+        '</button>';
+      }
+      opts.pinLayerEl.innerHTML = pinsHtml;
+
+      if (opts.canvasEl) {
+        opts.canvasEl.classList.toggle('is-calibrating', isCalibratingMap);
+      }
+    } else {
+      // Shop mini-map: active stops only, pulsing terracotta Stop #1, emerald ✓ done stops, route across remaining stops only
+      const groups = Array.isArray(opts.groups) ? opts.groups : [];
+      const remainingPts = [];
+      let activeCounter = 0;
+      let pinsHtml = '';
+
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const pt = coords[g.sectionId];
+        if (!pt) continue;
+        let badge = '✓';
+        let isNext = false;
+        if (!g.isDone) {
+          activeCounter++;
+          badge = String(activeCounter);
+          isNext = activeCounter === 1;
+          remainingPts.push(pt);
+        }
+        const cls = [
+          'map-pin',
+          g.isDone ? 'is-done' : '',
+          isNext ? 'is-stop-1 is-next-pulse' : '',
+          (!g.isDone && !isNext && g.section.cold) ? 'is-cold' : ''
+        ].filter(Boolean).join(' ');
+
+        pinsHtml += '<button type="button" class="' + cls + '" data-shop-pin="' + escapeHtml(g.sectionId) + '" style="left:' + pt.x + '%;top:' + pt.y + '%;" aria-label="' + escapeHtml(g.section.name) + ' (' + (g.isDone ? 'done' : 'stop ' + badge) + ')">' +
+          '<span class="map-pin-num tabular">' + badge + '</span>' +
+          '<span class="map-pin-ico" aria-hidden="true">' + escapeHtml(g.section.icon) + '</span>' +
+          '<span class="map-pin-label">' + escapeHtml(g.section.short) + '</span>' +
+        '</button>';
+      }
+
+      const routePts = remainingPts.length > 0
+        ? [anchors.ENTRANCE].concat(remainingPts).concat([anchors.CHECKOUT])
+        : [];
+      opts.routeSvgEl.innerHTML = buildRouteOverlaySvg(routePts, idPrefix);
+      opts.pinLayerEl.innerHTML = pinsHtml;
+    }
+  }
+
+  function updateMapZoneDetailBar(orderOverride) {
+    if (!el.mapZoneDetailBar) return;
+    const order = Layout.normalizeSectionOrder(orderOverride || state.household.section_order);
+
+    if (isCalibratingMap && calibratingSelectedPinId) {
+      const sec = Layout.getSectionMeta(calibratingSelectedPinId);
+      const stopIdx = order.indexOf(calibratingSelectedPinId) + 1;
+      el.mapZoneDetailBar.classList.add('is-selected');
+      el.mapZoneDetailBar.innerHTML = '📍 Selected <strong>Stop #' + stopIdx + ' · ' + escapeHtml(sec.icon + ' ' + sec.name) + '</strong> &mdash; tap anywhere on the map to place it.';
+      return;
+    }
+
+    if (selectedMapSectionId) {
+      const stopIdx = order.indexOf(selectedMapSectionId) + 1;
+      if (stopIdx > 0) {
+        const sec = Layout.getSectionMeta(selectedMapSectionId);
+        el.mapZoneDetailBar.classList.add('is-selected');
+        el.mapZoneDetailBar.innerHTML = '<strong>Stop #' + stopIdx + ' · ' + escapeHtml(sec.icon + ' ' + sec.name) + '</strong> &mdash; ' + escapeHtml(sec.sub);
+        return;
+      }
+    }
+
+    el.mapZoneDetailBar.classList.remove('is-selected');
+    el.mapZoneDetailBar.textContent = isCalibratingMap
+      ? 'Drag any numbered pin directly, or tap a pin and then tap its spot on the map.'
+      : 'Tap any numbered pin on the floor plan to inspect its zone staples & jump to its stop.';
+  }
+
+  function renderMainFloorPlan(orderOverride) {
+    renderWarehouseMap({
+      mode: 'main',
+      idPrefix: 'main',
+      baseEl: el.mainMapBaseLayer,
+      routeSvgEl: el.mainMapRouteSvg,
+      pinLayerEl: el.mainMapPinLayer,
+      canvasEl: el.mainMapCanvas,
+      orderOverride: orderOverride
+    });
+
+    if (el.calibrateMapBtn) {
+      el.calibrateMapBtn.classList.toggle('is-active', isCalibratingMap);
+      el.calibrateMapBtn.textContent = isCalibratingMap ? '✓ Done Calibrating' : '📍 Calibrate Pins';
+    }
+    if (el.mapCalibrateBanner) {
+      el.mapCalibrateBanner.classList.toggle('hidden', !isCalibratingMap);
+    }
+    updateMapZoneDetailBar(orderOverride);
+  }
+
+  function highlightLayoutZone(sectionId, scrollIntoView) {
+    selectedMapSectionId = sectionId;
+    renderMainFloorPlan();
+
+    if (el.layoutZoneList) {
+      const rows = el.layoutZoneList.querySelectorAll('.layout-zone-row');
+      let matchRow = null;
+      for (let i = 0; i < rows.length; i++) {
+        const isMatch = rows[i].getAttribute('data-section-id') === sectionId;
+        rows[i].classList.toggle('is-map-highlighted', isMatch);
+        if (isMatch) matchRow = rows[i];
+      }
+      if (scrollIntoView && matchRow && typeof matchRow.scrollIntoView === 'function') {
+        matchRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }
+
+  function jumpToShopStopCard(sectionId) {
+    if (!el.shopStopsContainer || !sectionId) return;
+    const cards = el.shopStopsContainer.querySelectorAll('[data-section-id]');
+    let target = null;
+    for (let i = 0; i < cards.length; i++) {
+      cards[i].classList.remove('is-flash-highlight');
+      if (cards[i].getAttribute('data-section-id') === sectionId) {
+        target = cards[i];
+      }
+    }
+    if (!target) {
+      showToast('That stop is currently hidden (all items checked off).');
+      return;
+    }
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    target.classList.add('is-flash-highlight');
+    if (shopFlashTimer) clearTimeout(shopFlashTimer);
+    shopFlashTimer = setTimeout(function () {
+      target.classList.remove('is-flash-highlight');
+    }, 1500);
+  }
+
+  function clientPointToMapPercent(clientX, clientY, canvasEl) {
+    const rect = canvasEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const rawX = ((clientX - rect.left) / rect.width) * 100;
+    const rawY = ((clientY - rect.top) / rect.height) * 100;
+    return {
+      x: Number(Math.max(4, Math.min(96, rawX)).toFixed(1)),
+      y: Number(Math.max(6, Math.min(88, rawY)).toFixed(1))
+    };
+  }
+
+  function bindMapCalibrationEvents() {
+    if (!el.mainMapCanvas || !el.mainMapPinLayer) return;
+
+    el.mainMapPinLayer.addEventListener('pointerdown', function (e) {
+      const pin = e.target.closest('.map-pin');
+      if (!pin || !isCalibratingMap) return;
+      const sectionId = pin.getAttribute('data-map-pin');
+      if (!sectionId) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      mapPinDragState = {
+        pointerId: e.pointerId,
+        sectionId: sectionId,
+        pinEl: pin,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        snap: captureUndoSnapshot()
+      };
+
+      pin.classList.add('is-dragging-pin');
+      try { pin.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+
+    el.mainMapPinLayer.addEventListener('pointermove', function (e) {
+      if (!mapPinDragState || e.pointerId !== mapPinDragState.pointerId) return;
+      e.preventDefault();
+
+      const dist = Math.hypot(e.clientX - mapPinDragState.startX, e.clientY - mapPinDragState.startY);
+      if (dist > 4) mapPinDragState.moved = true;
+      if (!mapPinDragState.moved) return;
+
+      const pct = clientPointToMapPercent(e.clientX, e.clientY, el.mainMapCanvas);
+      if (!pct) return;
+
+      const coords = Layout.normalizeSectionCoords(state.household.section_coords);
+      coords[mapPinDragState.sectionId] = pct;
+      state.household.section_coords = coords;
+
+      mapPinDragState.pinEl.style.left = pct.x + '%';
+      mapPinDragState.pinEl.style.top = pct.y + '%';
+
+      // Redraw route SVG live while dragging pin
+      const order = Layout.normalizeSectionOrder(state.household.section_order);
+      const pts = [Layout.SOUTHLAKE_ANCHORS.ENTRANCE];
+      for (let i = 0; i < order.length; i++) pts.push(coords[order[i]]);
+      pts.push(Layout.SOUTHLAKE_ANCHORS.CHECKOUT);
+      if (el.mainMapRouteSvg) {
+        el.mainMapRouteSvg.innerHTML = buildRouteOverlaySvg(pts, 'main');
+      }
+    });
+
+    function finishPinDrag(e) {
+      if (!mapPinDragState || (e && e.pointerId !== mapPinDragState.pointerId)) return;
+      const st = mapPinDragState;
+      mapPinDragState = null;
+
+      st.pinEl.classList.remove('is-dragging-pin');
+
+      if (st.moved) {
+        state.household.section_coords_updated_at = Date.now();
+        calibratingSelectedPinId = null;
+        saveAndSync();
+        renderMainFloorPlan();
+        const sec = Layout.getSectionMeta(st.sectionId);
+        showToast('Moved ' + sec.short + ' pin', {
+          label: 'Undo',
+          onClick: function () {
+            restoreUndoSnapshot(st.snap, 'Restored pin position');
+          }
+        }, 4000);
+      } else {
+        // Tap-pin-then-tap-canvas fallback
+        calibratingSelectedPinId = calibratingSelectedPinId === st.sectionId ? null : st.sectionId;
+        renderMainFloorPlan();
+      }
+    }
+
+    el.mainMapPinLayer.addEventListener('pointerup', finishPinDrag);
+    el.mainMapPinLayer.addEventListener('pointercancel', finishPinDrag);
+
+    // Click handler for normal pin tap OR tap-canvas placement in calibrate mode
+    el.mainMapCanvas.addEventListener('click', function (e) {
+      const pin = e.target.closest('.map-pin');
+      if (isCalibratingMap) {
+        if (pin) return; // handled by pointerup
+        if (!calibratingSelectedPinId) return;
+        const pct = clientPointToMapPercent(e.clientX, e.clientY, el.mainMapCanvas);
+        if (!pct) return;
+        const snap = captureUndoSnapshot();
+        const coords = Layout.normalizeSectionCoords(state.household.section_coords);
+        coords[calibratingSelectedPinId] = pct;
+        state.household.section_coords = coords;
+        state.household.section_coords_updated_at = Date.now();
+        const movedSec = Layout.getSectionMeta(calibratingSelectedPinId);
+        calibratingSelectedPinId = null;
+        saveAndSync();
+        renderMainFloorPlan();
+        showToast('Placed ' + movedSec.short + ' pin', {
+          label: 'Undo',
+          onClick: function () {
+            restoreUndoSnapshot(snap, 'Restored pin position');
+          }
+        }, 4000);
+        return;
+      }
+
+      if (pin) {
+        const secId = pin.getAttribute('data-map-pin');
+        if (secId) highlightLayoutZone(secId, true);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 8. AUTOCOMPLETE DROPDOWN RENDERING (DRAFT + SHOP MODE)
   // ---------------------------------------------------------------------------
 
   function getBadgeClass(badge) {
@@ -902,7 +1317,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 8. RENDERERS (HEADER BADGES, DRAFT, SHOP, LAYOUT, CATALOG, SYNC)
+  // 9. RENDERERS (HEADER BADGES, DRAFT, SHOP, LAYOUT+MAP, CATALOG, SYNC)
   // ---------------------------------------------------------------------------
 
   function computeListTotals() {
@@ -962,137 +1377,158 @@
 
   function renderDraftView(totals) {
     const isFirstRun = state.sku_catalog.length === 0 && state.active_list.length === 0;
-    el.welcomeCard.classList.toggle('hidden', !isFirstRun);
-    el.draftSectionsWrap.classList.toggle('hidden', isFirstRun);
+    if (el.welcomeCard) el.welcomeCard.classList.toggle('hidden', !isFirstRun);
+    if (el.draftSectionsWrap) el.draftSectionsWrap.classList.toggle('hidden', isFirstRun);
 
-    // Refresh split & dueSoonSkus without mutating existing active_list unexpectedly
     const draft = refreshWeeklyDraft({ skipAutoAdd: true });
 
-    // Running Low Soon strip
-    if (!isFirstRun && draft.dueSoonSkus.length > 0) {
-      el.dueSoonCard.classList.remove('hidden');
-      let chipsHtml = '';
-      for (let i = 0; i < draft.dueSoonSkus.length; i++) {
-        const d = draft.dueSoonSkus[i];
-        const sec = Layout.getSectionMeta(d.section);
-        chipsHtml += '<button type="button" class="due-soon-chip" data-due-sku="' + escapeHtml(d.sku_key) + '">' +
-          '<span>+ ' + escapeHtml(d.display_name) + '</span>' +
-          '<span class="due-soon-chip-sub">' + escapeHtml(sec.icon + ' ' + d.statusLabel) + '</span>' +
-        '</button>';
+    if (el.dueSoonCard && el.dueSoonChips) {
+      if (!isFirstRun && draft.dueSoonSkus.length > 0) {
+        el.dueSoonCard.classList.remove('hidden');
+        let chipsHtml = '';
+        for (let i = 0; i < draft.dueSoonSkus.length; i++) {
+          const d = draft.dueSoonSkus[i];
+          const sec = Layout.getSectionMeta(d.section);
+          chipsHtml += '<button type="button" class="due-soon-chip" data-due-sku="' + escapeHtml(d.sku_key) + '">' +
+            '<span>+ ' + escapeHtml(d.display_name) + '</span>' +
+            '<span class="due-soon-chip-sub">' + escapeHtml(sec.icon + ' ' + d.statusLabel) + '</span>' +
+          '</button>';
+        }
+        el.dueSoonChips.innerHTML = chipsHtml;
+      } else {
+        el.dueSoonCard.classList.add('hidden');
+        el.dueSoonChips.innerHTML = '';
       }
-      el.dueSoonChips.innerHTML = chipsHtml;
-    } else {
-      el.dueSoonCard.classList.add('hidden');
-      el.dueSoonChips.innerHTML = '';
     }
 
     if (isFirstRun) return;
 
-    // Routine Staples list
-    el.routineCountBadge.textContent = String(draft.routineItems.length);
-    if (draft.routineItems.length === 0) {
-      el.routineList.innerHTML = '<div class="draft-empty-row">No routine staples due right now &mdash; pin any item below or scan a Costco receipt to train your cadence.</div>';
-    } else {
-      let rHtml = '';
-      for (let i = 0; i < draft.routineItems.length; i++) {
-        const it = draft.routineItems[i];
-        const sec = Layout.getSectionMeta(it.section);
-        const cadenceText = it.statusLabel || (it.isPinned ? 'Pinned' : 'Routine');
-        const cadenceLabel = it.isPinned && cadenceText === 'Pinned' ? '📌 Pinned' : cadenceText;
-        rHtml += '<div class="draft-row" data-item-id="' + escapeHtml(it.item_id) + '">' +
-          '<div class="draft-row-body">' +
-            '<div class="draft-item-name">' + escapeHtml(it.display_name) + '</div>' +
-            (it.note ? '<div class="draft-item-note">' + escapeHtml(it.note) + '</div>' : '') +
-            '<div class="draft-meta-row">' +
-              '<span class="section-chip' + (sec.cold ? ' is-cold' : '') + '">' + escapeHtml(sec.icon + ' ' + sec.short) + '</span>' +
-              '<span class="cadence-pill ' + getCadencePillClass(it) + '">' + escapeHtml(cadenceLabel) + '</span>' +
-              (it.est_price !== null ? '<span class="cadence-pill tabular">' + escapeHtml(formatMoney(it.est_price)) + '</span>' : '') +
+    if (el.routineCountBadge) el.routineCountBadge.textContent = String(draft.routineItems.length);
+    if (el.routineList) {
+      if (draft.routineItems.length === 0) {
+        el.routineList.innerHTML = '<div class="draft-empty-row">No routine staples due right now &mdash; pin any item below or scan a Costco receipt to train your cadence.</div>';
+      } else {
+        let rHtml = '';
+        for (let i = 0; i < draft.routineItems.length; i++) {
+          const it = draft.routineItems[i];
+          const sec = Layout.getSectionMeta(it.section);
+          const cadenceText = it.statusLabel || (it.isPinned ? 'Pinned' : 'Routine');
+          const cadenceLabel = it.isPinned && cadenceText === 'Pinned' ? '📌 Pinned' : cadenceText;
+          rHtml += '<div class="draft-row" data-item-id="' + escapeHtml(it.item_id) + '">' +
+            '<div class="draft-row-body">' +
+              '<div class="draft-item-name">' + escapeHtml(it.display_name) + '</div>' +
+              (it.note ? '<div class="draft-item-note">' + escapeHtml(it.note) + '</div>' : '') +
+              '<div class="draft-meta-row">' +
+                '<span class="section-chip' + (sec.cold ? ' is-cold' : '') + '">' + escapeHtml(sec.icon + ' ' + sec.short) + '</span>' +
+                '<span class="cadence-pill ' + getCadencePillClass(it) + '">' + escapeHtml(cadenceLabel) + '</span>' +
+                (it.est_price !== null ? '<span class="cadence-pill tabular">' + escapeHtml(formatMoney(it.est_price)) + '</span>' : '') +
+              '</div>' +
             '</div>' +
-          '</div>' +
-          '<div class="draft-row-controls">' +
-            '<div class="qty-stepper">' +
-              '<button type="button" class="qty-btn" data-qty-delta="-1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Decrease quantity">−</button>' +
-              '<span class="qty-val tabular">' + escapeHtml(it.qty) + '</span>' +
-              '<button type="button" class="qty-btn" data-qty-delta="1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Increase quantity">+</button>' +
+            '<div class="draft-row-controls">' +
+              '<div class="qty-stepper">' +
+                '<button type="button" class="qty-btn" data-qty-delta="-1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Decrease quantity">−</button>' +
+                '<span class="qty-val tabular">' + escapeHtml(it.qty) + '</span>' +
+                '<button type="button" class="qty-btn" data-qty-delta="1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Increase quantity">+</button>' +
+              '</div>' +
+              '<button type="button" class="icon-action-btn' + (it.isPinned ? ' is-pinned' : '') + '" data-pin-item="' + escapeHtml(it.item_id) + '" title="Toggle Pin to Routine" aria-label="Toggle Pin to Routine">📌</button>' +
+              '<button type="button" class="icon-action-btn is-dismiss" data-dismiss-item="' + escapeHtml(it.item_id) + '" title="Still in stock (dismiss)" aria-label="Still in stock">✕</button>' +
             '</div>' +
-            '<button type="button" class="icon-action-btn' + (it.isPinned ? ' is-pinned' : '') + '" data-pin-item="' + escapeHtml(it.item_id) + '" title="Toggle Pin to Routine" aria-label="Toggle Pin to Routine">📌</button>' +
-            '<button type="button" class="icon-action-btn is-dismiss" data-dismiss-item="' + escapeHtml(it.item_id) + '" title="Still in stock (dismiss)" aria-label="Still in stock">✕</button>' +
-          '</div>' +
-        '</div>';
+          '</div>';
+        }
+        el.routineList.innerHTML = rHtml;
       }
-      el.routineList.innerHTML = rHtml;
     }
 
-    // Ad-Hoc / This Trip list
-    el.adHocCountBadge.textContent = String(draft.adHocItems.length);
-    el.clearAdHocBtn.classList.toggle('hidden', draft.adHocItems.length === 0);
-    if (draft.adHocItems.length === 0) {
-      el.adHocList.innerHTML = '<div class="draft-empty-row">Use the smart search bar above or paste from Apple Notes to add one-off items for this trip.</div>';
-    } else {
-      let aHtml = '';
-      for (let i = 0; i < draft.adHocItems.length; i++) {
-        const it = draft.adHocItems[i];
-        aHtml += '<div class="draft-row" data-item-id="' + escapeHtml(it.item_id) + '">' +
-          '<div class="draft-row-body">' +
-            '<div class="draft-item-name">' + escapeHtml(it.display_name) + '</div>' +
-            (it.note ? '<div class="draft-item-note">' + escapeHtml(it.note) + '</div>' : '') +
-            '<div class="draft-meta-row">' +
-              '<select class="zone-select is-quiet" data-section-select="' + escapeHtml(it.item_id) + '" aria-label="Warehouse section for ' + escapeHtml(it.display_name) + '">' +
-                buildSectionOptionsHtml(it.section) +
-              '</select>' +
-              (it.est_price !== null ? '<span class="cadence-pill tabular">' + escapeHtml(formatMoney(it.est_price)) + '</span>' : '') +
+    if (el.adHocCountBadge) el.adHocCountBadge.textContent = String(draft.adHocItems.length);
+    if (el.clearAdHocBtn) el.clearAdHocBtn.classList.toggle('hidden', draft.adHocItems.length === 0);
+    if (el.adHocList) {
+      if (draft.adHocItems.length === 0) {
+        el.adHocList.innerHTML = '<div class="draft-empty-row">Use the smart search bar above or paste from Apple Notes to add one-off items for this trip.</div>';
+      } else {
+        let aHtml = '';
+        for (let i = 0; i < draft.adHocItems.length; i++) {
+          const it = draft.adHocItems[i];
+          aHtml += '<div class="draft-row" data-item-id="' + escapeHtml(it.item_id) + '">' +
+            '<div class="draft-row-body">' +
+              '<div class="draft-item-name">' + escapeHtml(it.display_name) + '</div>' +
+              (it.note ? '<div class="draft-item-note">' + escapeHtml(it.note) + '</div>' : '') +
+              '<div class="draft-meta-row">' +
+                '<select class="zone-select is-quiet" data-section-select="' + escapeHtml(it.item_id) + '" aria-label="Warehouse section for ' + escapeHtml(it.display_name) + '">' +
+                  buildSectionOptionsHtml(it.section) +
+                '</select>' +
+                (it.est_price !== null ? '<span class="cadence-pill tabular">' + escapeHtml(formatMoney(it.est_price)) + '</span>' : '') +
+              '</div>' +
             '</div>' +
-          '</div>' +
-          '<div class="draft-row-controls">' +
-            '<div class="qty-stepper">' +
-              '<button type="button" class="qty-btn" data-qty-delta="-1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Decrease quantity">−</button>' +
-              '<span class="qty-val tabular">' + escapeHtml(it.qty) + '</span>' +
-              '<button type="button" class="qty-btn" data-qty-delta="1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Increase quantity">+</button>' +
+            '<div class="draft-row-controls">' +
+              '<div class="qty-stepper">' +
+                '<button type="button" class="qty-btn" data-qty-delta="-1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Decrease quantity">−</button>' +
+                '<span class="qty-val tabular">' + escapeHtml(it.qty) + '</span>' +
+                '<button type="button" class="qty-btn" data-qty-delta="1" data-item-id="' + escapeHtml(it.item_id) + '" aria-label="Increase quantity">+</button>' +
+              '</div>' +
+              '<button type="button" class="icon-action-btn" data-pin-item="' + escapeHtml(it.item_id) + '" title="Pin to Routine Staples" aria-label="Pin to Routine Staples">📌</button>' +
+              '<button type="button" class="icon-action-btn is-dismiss" data-dismiss-item="' + escapeHtml(it.item_id) + '" title="Remove item" aria-label="Remove item">✕</button>' +
             '</div>' +
-            '<button type="button" class="icon-action-btn" data-pin-item="' + escapeHtml(it.item_id) + '" title="Pin to Routine Staples" aria-label="Pin to Routine Staples">📌</button>' +
-            '<button type="button" class="icon-action-btn is-dismiss" data-dismiss-item="' + escapeHtml(it.item_id) + '" title="Remove item" aria-label="Remove item">✕</button>' +
-          '</div>' +
-        '</div>';
+          '</div>';
+        }
+        el.adHocList.innerHTML = aHtml;
       }
-      el.adHocList.innerHTML = aHtml;
     }
 
-    // Primary Launch CTA
-    el.launchShopWrap.classList.toggle('hidden', totals.totalItems === 0);
+    if (el.launchShopWrap) el.launchShopWrap.classList.toggle('hidden', totals.totalItems === 0);
     if (totals.totalItems > 0) {
       const itemWord = totals.totalItems === 1 ? 'item' : 'items';
       const stopWord = totals.stopsTotal === 1 ? 'stop' : 'stops';
-      el.startShopLoopLabel.textContent = 'Start Shopping Loop (' + totals.totalItems + ' ' + itemWord + ' · ' + totals.stopsTotal + ' ' + stopWord + ')';
-      el.draftEstSummary.textContent = 'Est. ' + formatMoney(totals.estTotal);
+      if (el.startShopLoopLabel) {
+        el.startShopLoopLabel.textContent = 'Start Shopping Loop (' + totals.totalItems + ' ' + itemWord + ' · ' + totals.stopsTotal + ' ' + stopWord + ')';
+      }
+      if (el.draftEstSummary) el.draftEstSummary.textContent = 'Est. ' + formatMoney(totals.estTotal);
     }
   }
 
   function renderShopView(totals) {
-    // Update Warm Charcoal Top HUD
     const pct = totals.totalItems > 0 ? Math.round((totals.checkedItems / totals.totalItems) * 100) : 0;
-    el.hudProgressText.textContent = totals.checkedItems + ' / ' + totals.totalItems;
-    el.hudInCartTotal.textContent = formatMoney(totals.inCartTotal);
-    el.hudEstTotal.textContent = formatMoney(totals.estTotal);
-    el.hudProgressBar.style.width = pct + '%';
+    if (el.hudProgressText) el.hudProgressText.textContent = totals.checkedItems + ' / ' + totals.totalItems;
+    if (el.hudInCartTotal) el.hudInCartTotal.textContent = formatMoney(totals.inCartTotal);
+    if (el.hudEstTotal) el.hudEstTotal.textContent = formatMoney(totals.estTotal);
+    if (el.hudProgressBar) el.hudProgressBar.style.width = pct + '%';
 
-    if (totals.totalItems === 0) {
-      el.hudStopsSummary.textContent = 'No items in loop';
-    } else if (totals.uncheckedStopsCount === 0) {
-      el.hudStopsSummary.textContent = 'All stops complete! Tap Finish Trip →';
-    } else {
-      el.hudStopsSummary.textContent = totals.uncheckedStopsCount + (totals.uncheckedStopsCount === 1 ? ' stop left' : ' stops left');
+    if (el.hudStopsSummary) {
+      if (totals.totalItems === 0) {
+        el.hudStopsSummary.textContent = 'No items in loop';
+      } else if (totals.uncheckedStopsCount === 0) {
+        el.hudStopsSummary.textContent = 'All stops complete!';
+      } else {
+        el.hudStopsSummary.textContent = totals.uncheckedStopsCount + (totals.uncheckedStopsCount === 1 ? ' stop left' : ' stops left');
+      }
     }
 
-    // Update Bottom Dock Hide Done state
-    el.dockHideDoneBtn.classList.toggle('is-active', state.hideDoneInShop);
-    el.dockHideDoneLabel.textContent = state.hideDoneInShop ? 'Show Done' : 'Hide Done';
+    if (el.shopHideDoneBtn) el.shopHideDoneBtn.classList.toggle('is-active', state.hideDoneInShop);
+    if (el.shopHideDoneLabel) el.shopHideDoneLabel.textContent = state.hideDoneInShop ? 'Show Done' : 'Hide Done';
+    if (el.shopMiniMapBtn) el.shopMiniMapBtn.classList.toggle('is-active', state.showShopMiniMap);
+
+    // Collapsible Shop Mini-Map
+    const showMini = state.showShopMiniMap && totals.totalItems > 0;
+    if (el.shopMiniMapCard) {
+      el.shopMiniMapCard.classList.toggle('hidden', !showMini);
+      if (showMini) {
+        renderWarehouseMap({
+          mode: 'shop',
+          idPrefix: 'shop',
+          baseEl: el.shopMapBaseLayer,
+          routeSvgEl: el.shopMapRouteSvg,
+          pinLayerEl: el.shopMapPinLayer,
+          canvasEl: el.shopMapCanvas,
+          groups: totals.sorted.groups
+        });
+      }
+    }
 
     if (totals.totalItems === 0) {
-      el.shopEmptyState.classList.remove('hidden');
-      el.shopStopsContainer.innerHTML = '';
+      if (el.shopEmptyState) el.shopEmptyState.classList.remove('hidden');
+      if (el.shopStopsContainer) el.shopStopsContainer.innerHTML = '';
       return;
     }
-    el.shopEmptyState.classList.add('hidden');
+    if (el.shopEmptyState) el.shopEmptyState.classList.add('hidden');
 
     const groups = totals.sorted.groups;
     let html = '';
@@ -1163,21 +1599,22 @@
         const sku = it.sku_key ? findSkuByKey(it.sku_key) : null;
         const isPinned = Boolean((sku && sku.is_pinned_routine) || it.list_category === 'routine_staple');
         const justPop = lastJustCheckedId === it.item_id && checked;
+        const qty = Math.max(1, Number(it.qty) || 1);
 
         let rightHtml;
         if (editingShopPriceId === it.item_id) {
           const initVal = it.est_price !== null && it.est_price !== undefined ? Number(it.est_price).toFixed(2) : '';
           rightHtml = '<div class="inline-price-editor" data-stop-row-click="1">' +
-            '<input type="number" step="0.01" min="0" inputmode="decimal" class="inline-price-input tabular" id="shopPriceEditInput" value="' + escapeHtml(initVal) + '" placeholder="0.00" aria-label="Estimated price" />' +
+            (qty > 1 ? '<span class="inline-price-unit">ea</span>' : '') +
+            '<input type="number" step="0.01" min="0" inputmode="decimal" class="inline-price-input tabular" id="shopPriceEditInput" value="' + escapeHtml(initVal) + '" placeholder="' + (qty > 1 ? 'Each $' : '0.00') + '" aria-label="' + (qty > 1 ? 'Unit price each' : 'Estimated price') + '" />' +
             '<button type="button" class="inline-price-ok" data-price-ok="' + escapeHtml(it.item_id) + '">OK</button>' +
             '<button type="button" class="inline-price-cancel" data-price-cancel="1" aria-label="Cancel price edit">✕</button>' +
           '</div>';
         } else {
-          const qty = Math.max(1, Number(it.qty) || 1);
           const displayPrice = it.est_price !== null && it.est_price !== undefined
             ? formatMoney(Number(it.est_price) * qty)
             : 'Add $';
-          rightHtml = '<button type="button" class="price-pill-btn tabular' + (it.est_price === null ? ' is-unpriced' : '') + '" data-edit-price="' + escapeHtml(it.item_id) + '" aria-label="Edit price for ' + escapeHtml(it.display_name) + '">' +
+          rightHtml = '<button type="button" class="price-pill-btn tabular' + (it.est_price === null ? ' is-unpriced' : '') + '" data-edit-price="' + escapeHtml(it.item_id) + '" aria-label="Edit unit price for ' + escapeHtml(it.display_name) + '">' +
             escapeHtml(displayPrice) +
           '</button>';
         }
@@ -1188,7 +1625,7 @@
             '<div class="check-body">' +
               '<div class="check-name-line">' +
                 '<span class="check-item-name' + (checked ? ' is-checked' : '') + '">' + escapeHtml(it.display_name) + '</span>' +
-                (it.qty > 1 ? '<span class="qty-pill tabular">×' + escapeHtml(it.qty) + '</span>' : '') +
+                (qty > 1 ? '<span class="qty-pill tabular">×' + escapeHtml(qty) + '</span>' : '') +
                 (isPinned ? '<span class="pin-mini-badge" title="Routine staple">📌</span>' : '') +
               '</div>' +
               (it.note ? '<div class="check-item-note">' + escapeHtml(it.note) + '</div>' : '') +
@@ -1204,11 +1641,11 @@
     if (!html && state.hideDoneInShop) {
       html = '<div class="empty-state-box">' +
         '<div class="empty-state-title">🎉 Every item is in the cart!</div>' +
-        '<p class="empty-state-sub">Tap <strong>Finish Trip</strong> in the bottom dock to log today\'s purchases and update your household habits.</p>' +
+        '<p class="empty-state-sub">Tap <strong>Finish Trip</strong> above to log today\'s purchases and update your household habits.</p>' +
       '</div>';
     }
 
-    el.shopStopsContainer.innerHTML = html;
+    if (el.shopStopsContainer) el.shopStopsContainer.innerHTML = html;
     lastJustCheckedId = null;
 
     if (editingShopPriceId) {
@@ -1221,12 +1658,15 @@
   }
 
   function renderLayoutView() {
+    renderMainFloorPlan();
+
     const order = Layout.normalizeSectionOrder(state.household.section_order);
     let html = '';
 
     for (let i = 0; i < order.length; i++) {
       const sec = Layout.getSectionMeta(order[i]);
-      html += '<div class="layout-zone-row' + (sec.cold ? ' is-cold' : '') + '" role="listitem" data-section-id="' + escapeHtml(sec.id) + '" data-index="' + i + '">' +
+      const isHighlighted = selectedMapSectionId === sec.id;
+      html += '<div class="layout-zone-row' + (sec.cold ? ' is-cold' : '') + (isHighlighted ? ' is-map-highlighted' : '') + '" role="listitem" data-section-id="' + escapeHtml(sec.id) + '" data-index="' + i + '">' +
         '<span class="zone-order-num tabular">' + (i + 1) + '</span>' +
         '<span class="drag-handle" data-drag-handle="' + i + '" aria-label="Drag to reorder ' + escapeHtml(sec.name) + '" title="Drag to reorder">⠿</span>' +
         '<div class="zone-info">' +
@@ -1243,26 +1683,29 @@
       '</div>';
     }
 
-    el.layoutZoneList.innerHTML = html;
+    if (el.layoutZoneList) el.layoutZoneList.innerHTML = html;
   }
 
   function renderCatalogView() {
     const totalCount = state.sku_catalog.length;
     const pinnedCount = state.sku_catalog.filter(function (s) { return Boolean(s.is_pinned_routine); }).length;
-    el.catalogSummaryMeta.textContent = totalCount + (totalCount === 1 ? ' learned SKU' : ' learned SKUs') + ' · ' + pinnedCount + ' pinned routine · ' + state.trip_dates.length + ' trips logged';
+    if (el.catalogSummaryMeta) {
+      el.catalogSummaryMeta.textContent = totalCount + (totalCount === 1 ? ' learned SKU' : ' learned SKUs') + ' · ' + pinnedCount + ' pinned routine · ' + state.trip_dates.length + ' trips logged';
+    }
 
-    // Update filter pill active state
-    const pills = el.catalogFilterBar.querySelectorAll('.filter-pill');
-    for (let i = 0; i < pills.length; i++) {
-      pills[i].classList.toggle('is-active', pills[i].getAttribute('data-filter') === state.catalogFilter);
+    if (el.catalogFilterBar) {
+      const pills = el.catalogFilterBar.querySelectorAll('.filter-pill');
+      for (let i = 0; i < pills.length; i++) {
+        pills[i].classList.toggle('is-active', pills[i].getAttribute('data-filter') === state.catalogFilter);
+      }
     }
 
     if (totalCount === 0) {
-      el.catalogEmptyState.classList.remove('hidden');
-      el.catalogList.innerHTML = '';
+      if (el.catalogEmptyState) el.catalogEmptyState.classList.remove('hidden');
+      if (el.catalogList) el.catalogList.innerHTML = '';
       return;
     }
-    el.catalogEmptyState.classList.add('hidden');
+    if (el.catalogEmptyState) el.catalogEmptyState.classList.add('hidden');
 
     const q = String(state.catalogQuery || '').trim().toLowerCase();
     const enriched = [];
@@ -1277,14 +1720,13 @@
       if (state.catalogFilter === 'brand' && !sku.brand_specific) continue;
 
       if (q) {
-        const hay = (sku.display_name + ' ' + sec.name + ' ' + sec.short + ' ' + (sku.barcode || '')).toLowerCase();
+        const hay = (sku.display_name + ' ' + sec.name + ' ' + sec.short + ' ' + (sku.barcode || '') + ' ' + (sku.sku_key || '')).toLowerCase();
         if (hay.indexOf(q) === -1) continue;
       }
 
       enriched.push({ sku: sku, urgency: u, section: sec });
     }
 
-    // Sort: Due/Overdue first, then Pinned, then highest urgency, then alphabetical
     enriched.sort(function (a, b) {
       const dueA = a.urgency.isDue ? 1 : 0;
       const dueB = b.urgency.isDue ? 1 : 0;
@@ -1299,7 +1741,7 @@
     });
 
     if (enriched.length === 0) {
-      el.catalogList.innerHTML = '<div class="empty-state-box">No items match this filter.</div>';
+      if (el.catalogList) el.catalogList.innerHTML = '<div class="empty-state-box">No items match this filter.</div>';
       return;
     }
 
@@ -1356,7 +1798,7 @@
       '</article>';
     }
 
-    el.catalogList.innerHTML = html;
+    if (el.catalogList) el.catalogList.innerHTML = html;
   }
 
   function renderActiveView() {
@@ -1380,8 +1822,14 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 9. FAMILY SYNC UI & LOOP-SAFE REMOTE MERGE HANDLER
+  // 10. FAMILY SYNC UI & LOOP-SAFE REMOTE MERGE HANDLER
   // ---------------------------------------------------------------------------
+
+  function updateReceiptPairingNotice() {
+    if (!el.receiptPairNotice) return;
+    const isPaired = Boolean((Sync && Sync.isPaired()) || getStoredSyncKey());
+    el.receiptPairNotice.classList.toggle('hidden', isPaired);
+  }
 
   function renderSyncUi(status) {
     if (!status) return;
@@ -1404,13 +1852,8 @@
       el.syncPendingBadge.classList.toggle('hidden', !status.pendingChanges);
     }
 
-    // Shop HUD tiny sync dot
-    if (el.shopHudSyncBtn && el.shopHudSyncDot) {
-      el.shopHudSyncBtn.classList.toggle('hidden', !status.paired);
-      el.shopHudSyncDot.className = 'sync-dot ' + stateClass;
-    }
+    updateReceiptPairingNotice();
 
-    // Sync Sheet UI
     if (el.syncSheetPill) {
       el.syncSheetPill.className = 'sheet-status-pill ' + stateClass;
       el.syncSheetPill.textContent = status.paired ? labelText : 'Unpaired';
@@ -1463,8 +1906,21 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 10. MODALS (SCANNER, PASTE NOTES, FINISH TRIP, FAMILY SYNC)
+  // 11. MODALS (SCANNER, PASTE NOTES, FINISH TRIP, FAMILY SYNC)
   // ---------------------------------------------------------------------------
+
+  function resetReceiptPreviewState() {
+    if (receiptPhotoObjectUrl) {
+      try { URL.revokeObjectURL(receiptPhotoObjectUrl); } catch (e) {}
+      receiptPhotoObjectUrl = null;
+    }
+    if (el.receiptPhotoPreviewImg) el.receiptPhotoPreviewImg.removeAttribute('src');
+    if (el.receiptPhotoPreviewWrap) {
+      el.receiptPhotoPreviewWrap.classList.add('hidden');
+      el.receiptPhotoPreviewWrap.classList.remove('is-scanning', 'is-error');
+    }
+    if (el.receiptSnapHeroLabel) el.receiptSnapHeroLabel.classList.remove('is-busy');
+  }
 
   function openModal(backdropEl) {
     if (!backdropEl) return;
@@ -1477,6 +1933,7 @@
     backdropEl.classList.add('hidden');
     if (backdropEl === el.scannerModal) {
       stopBarcodeCamera();
+      resetReceiptPreviewState();
     }
     const anyOpen = [el.scannerModal, el.pasteModal, el.finishTripModal, el.syncModal]
       .some(function (m) { return m && !m.classList.contains('hidden'); });
@@ -1486,27 +1943,33 @@
   }
 
   function openScannerModal(mode) {
+    updateReceiptPairingNotice();
     setScannerMode(mode === 'barcode' ? 'barcode' : 'receipt');
     openModal(el.scannerModal);
-    if (scannerMode === 'barcode' && el.manualBarcodeInput) {
-      setTimeout(function () { el.manualBarcodeInput.focus(); }, 60);
-    }
+    // Never auto-focus manualBarcodeInput — avoids popping keyboard over camera on iPhone!
   }
 
   function setScannerMode(mode) {
     scannerMode = mode === 'barcode' ? 'barcode' : 'receipt';
     const isReceipt = scannerMode === 'receipt';
 
-    el.scannerTabReceipt.classList.toggle('is-active', isReceipt);
-    el.scannerTabReceipt.setAttribute('aria-selected', isReceipt ? 'true' : 'false');
-    el.scannerTabBarcode.classList.toggle('is-active', !isReceipt);
-    el.scannerTabBarcode.setAttribute('aria-selected', !isReceipt ? 'true' : 'false');
+    if (el.scannerTabReceipt) {
+      el.scannerTabReceipt.classList.toggle('is-active', isReceipt);
+      el.scannerTabReceipt.setAttribute('aria-selected', isReceipt ? 'true' : 'false');
+    }
+    if (el.scannerTabBarcode) {
+      el.scannerTabBarcode.classList.toggle('is-active', !isReceipt);
+      el.scannerTabBarcode.setAttribute('aria-selected', !isReceipt ? 'true' : 'false');
+    }
 
-    el.scannerReceiptPanel.classList.toggle('hidden', !isReceipt);
-    el.scannerBarcodePanel.classList.toggle('hidden', isReceipt);
+    if (el.scannerReceiptPanel) el.scannerReceiptPanel.classList.toggle('hidden', !isReceipt);
+    if (el.scannerBarcodePanel) el.scannerBarcodePanel.classList.toggle('hidden', isReceipt);
 
     if (isReceipt) {
       stopBarcodeCamera();
+      updateReceiptPairingNotice();
+    } else if (CS.Barcode && typeof CS.Barcode.preloadWasm === 'function') {
+      CS.Barcode.preloadWasm();
     }
   }
 
@@ -1538,14 +2001,14 @@
     };
 
     renderReceiptReviewStep();
-    el.receiptInputStep.classList.add('hidden');
-    el.receiptResultsStep.classList.remove('hidden');
+    if (el.receiptInputStep) el.receiptInputStep.classList.add('hidden');
+    if (el.receiptResultsStep) el.receiptResultsStep.classList.remove('hidden');
     if (sourceToast) showToast(sourceToast);
     return true;
   }
 
   function parseReceiptInputAndShowReview() {
-    const rawText = String(el.receiptTextarea.value || '').trim();
+    const rawText = String((el.receiptTextarea && el.receiptTextarea.value) || '').trim();
     if (!rawText) {
       showToast('Paste Costco receipt text first.');
       return;
@@ -1565,7 +2028,6 @@
   }
 
   async function compressReceiptImage(file) {
-    // Resize large iPhone photos (12MP-48MP) down to max 1600px JPEG (~200KB) for fast, crisp Vision OCR
     const dataUrl = await readFileAsDataUrl(file);
     if (typeof Image === 'undefined' || typeof document === 'undefined' || !document.createElement) {
       const idx = dataUrl.indexOf(',');
@@ -1610,7 +2072,6 @@
         mimeType: 'image/jpeg'
       };
     } catch (e) {
-      // Fallback to original file data URL (e.g., HEIC if browser couldn't canvas-decode)
       const comma = dataUrl.indexOf(',');
       return {
         imageBase64: comma !== -1 ? dataUrl.slice(comma + 1) : dataUrl,
@@ -1620,11 +2081,12 @@
   }
 
   function setReceiptScanStatus(mode, title, sub) {
+    if (!el.receiptPhotoPreviewWrap) return;
     el.receiptPhotoPreviewWrap.classList.remove('hidden');
     el.receiptPhotoPreviewWrap.classList.toggle('is-scanning', mode === 'scanning');
     el.receiptPhotoPreviewWrap.classList.toggle('is-error', mode === 'error');
-    el.receiptScanStatusTitle.textContent = title;
-    el.receiptScanStatusSub.textContent = sub;
+    if (el.receiptScanStatusTitle) el.receiptScanStatusTitle.textContent = title;
+    if (el.receiptScanStatusSub) el.receiptScanStatusSub.textContent = sub;
   }
 
   async function scanReceiptPhotoWithAI(file) {
@@ -1632,22 +2094,19 @@
 
     if (receiptPhotoObjectUrl) {
       try { URL.revokeObjectURL(receiptPhotoObjectUrl); } catch (e) {}
+      receiptPhotoObjectUrl = null;
     }
     try {
       receiptPhotoObjectUrl = URL.createObjectURL(file);
-      el.receiptPhotoPreviewImg.src = receiptPhotoObjectUrl;
+      if (el.receiptPhotoPreviewImg) el.receiptPhotoPreviewImg.src = receiptPhotoObjectUrl;
     } catch (e) {}
 
-    let syncKey = '';
-    try {
-      syncKey = String(localStorage.getItem(Layout.STORAGE_KEYS.SYNC_KEY) || '').trim();
-    } catch (e) {}
-
+    const syncKey = getStoredSyncKey();
     if (!syncKey) {
       setReceiptScanStatus(
         'error',
         'Pair your phone first to use AI Photo Scan',
-        'Tap Pair Phone in the top bar and enter your Family Sync Key, or use the text fallback below.'
+        'Tap Pair Phone above and enter your Family Sync Key, or paste receipt text offline below.'
       );
       showToast('Pair your phone with your Family Sync Key to unlock AI Photo Scan.');
       return;
@@ -1662,7 +2121,7 @@
       return;
     }
 
-    el.receiptSnapHeroLabel.classList.add('is-busy');
+    if (el.receiptSnapHeroLabel) el.receiptSnapHeroLabel.classList.add('is-busy');
     setReceiptScanStatus(
       'scanning',
       'Reading Costco receipt with AI Vision…',
@@ -1701,7 +2160,7 @@
         return;
       }
 
-      el.receiptPhotoPreviewWrap.classList.add('hidden');
+      resetReceiptPreviewState();
       loadParsedReceiptIntoReview(
         parsed,
         '✨ Read ' + parsed.totalParsed + ' Costco ' + (parsed.totalParsed === 1 ? 'item' : 'items') + '!'
@@ -1713,34 +2172,34 @@
         'Retry when you have signal, or paste receipt text below.'
       );
     } finally {
-      el.receiptSnapHeroLabel.classList.remove('is-busy');
+      if (el.receiptSnapHeroLabel) el.receiptSnapHeroLabel.classList.remove('is-busy');
     }
   }
 
   function renderReceiptReviewStep() {
     if (!parsedReceiptState) return;
-    el.receiptDateInput.value = parsedReceiptState.purchase_date;
+    if (el.receiptDateInput) el.receiptDateInput.value = parsedReceiptState.purchase_date;
 
-    // Auto-matched known SKUs summary
-    if (parsedReceiptState.matched.length > 0) {
-      el.receiptMatchedSummary.classList.remove('hidden');
-      let chips = '';
-      for (let i = 0; i < parsedReceiptState.matched.length; i++) {
-        const m = parsedReceiptState.matched[i];
-        chips += '<span class="matched-chip">✓ ' + escapeHtml(m.display_name) + (m.price !== null ? ' · ' + formatMoney(m.price) : '') + '</span>';
+    if (el.receiptMatchedSummary) {
+      if (parsedReceiptState.matched.length > 0) {
+        el.receiptMatchedSummary.classList.remove('hidden');
+        let chips = '';
+        for (let i = 0; i < parsedReceiptState.matched.length; i++) {
+          const m = parsedReceiptState.matched[i];
+          chips += '<span class="matched-chip">✓ ' + escapeHtml(m.display_name) + (m.price !== null ? ' · ' + formatMoney(m.price) : '') + '</span>';
+        }
+        el.receiptMatchedSummary.innerHTML =
+          '<strong>✓ Auto-matched ' + parsedReceiptState.matched.length + ' known household ' + (parsedReceiptState.matched.length === 1 ? 'SKU' : 'SKUs') + '</strong>' +
+          '<div class="receipt-matched-chips">' + chips + '</div>';
+      } else {
+        el.receiptMatchedSummary.classList.add('hidden');
+        el.receiptMatchedSummary.innerHTML = '';
       }
-      el.receiptMatchedSummary.innerHTML =
-        '<strong>✓ Auto-matched ' + parsedReceiptState.matched.length + ' known household ' + (parsedReceiptState.matched.length === 1 ? 'SKU' : 'SKUs') + '</strong>' +
-        '<div class="receipt-matched-chips">' + chips + '</div>';
-    } else {
-      el.receiptMatchedSummary.classList.add('hidden');
-      el.receiptMatchedSummary.innerHTML = '';
     }
 
-    // Learn-Once cards for unseen SKUs
     const learnRows = parsedReceiptState.learnRows;
-    el.receiptLearnWrap.classList.toggle('hidden', learnRows.length === 0);
-    el.receiptLearnTitle.textContent = 'New Items to Learn Once (' + learnRows.length + ')';
+    if (el.receiptLearnWrap) el.receiptLearnWrap.classList.toggle('hidden', learnRows.length === 0);
+    if (el.receiptLearnTitle) el.receiptLearnTitle.textContent = 'New Items to Learn Once (' + learnRows.length + ')';
 
     let html = '';
     for (let i = 0; i < learnRows.length; i++) {
@@ -1773,12 +2232,12 @@
         '</div>' +
       '</div>';
     }
-    el.receiptLearnList.innerHTML = html;
+    if (el.receiptLearnList) el.receiptLearnList.innerHTML = html;
   }
 
   function saveParsedReceipt() {
     if (!parsedReceiptState) return;
-    const tripDate = Habits.isValidIsoDate(el.receiptDateInput.value)
+    const tripDate = Habits.isValidIsoDate(el.receiptDateInput && el.receiptDateInput.value)
       ? el.receiptDateInput.value
       : parsedReceiptState.purchase_date;
 
@@ -1829,53 +2288,43 @@
     saveAndSync();
     renderAll();
 
-    // Reset scanner step for next time
     parsedReceiptState = null;
-    el.receiptTextarea.value = '';
-    el.receiptResultsStep.classList.add('hidden');
-    el.receiptInputStep.classList.remove('hidden');
+    if (el.receiptTextarea) el.receiptTextarea.value = '';
+    if (el.receiptResultsStep) el.receiptResultsStep.classList.add('hidden');
+    if (el.receiptInputStep) el.receiptInputStep.classList.remove('hidden');
     closeModal(el.scannerModal);
 
     showToast('🧾 Logged ' + entriesToRecord.length + ' items (' + res.createdCount + ' newly learned · ' + res.updatedCount + ' updated)');
   }
 
-  // --- Barcode Scanner (iOS Safari Native-Free Live Camera + Photo + Manual) ---
-  let barcodeScannerInst = null;
-
+  // --- Barcode Scanner (ZXing-WASM Offline + Live Camera + Gemini Vision Fallback) ---
   function stopBarcodeCamera() {
-    cameraScanActive = false;
-    if (cameraScanTimer) {
-      clearTimeout(cameraScanTimer);
-      cameraScanTimer = null;
-    }
     if (barcodeScannerInst) {
       try { barcodeScannerInst.stop(); } catch (e) {}
-    }
-    if (cameraStream) {
-      try {
-        cameraStream.getTracks().forEach(function (t) { t.stop(); });
-      } catch (e) {}
-      cameraStream = null;
     }
     if (el.barcodeVideo) {
       el.barcodeVideo.srcObject = null;
     }
     if (el.barcodeViewport) el.barcodeViewport.classList.add('hidden');
+    if (el.barcodeLiveControls) el.barcodeLiveControls.classList.add('hidden');
+    if (el.barcodeZoomBtn) el.barcodeZoomBtn.classList.add('hidden');
     if (el.startCameraScanBtn) el.startCameraScanBtn.classList.remove('hidden');
-    if (el.stopCameraScanBtn) el.stopCameraScanBtn.classList.add('hidden');
   }
 
   async function startBarcodeCamera() {
     const Barcode = CS.Barcode;
     if (!Barcode || typeof Barcode.createCameraScanner !== 'function') {
-      el.barcodeCameraStatus.textContent = 'Barcode decoder unavailable — type the barcode or Costco item # below.';
+      if (el.barcodeCameraStatus) {
+        el.barcodeCameraStatus.textContent = 'Barcode decoder unavailable — type the barcode or Costco item # below.';
+      }
       return;
     }
 
     stopBarcodeCamera();
     if (el.barcodeViewport) el.barcodeViewport.classList.remove('hidden');
+    if (el.barcodeLiveControls) el.barcodeLiveControls.classList.remove('hidden');
+    if (el.barcodeZoomBtn) el.barcodeZoomBtn.classList.add('hidden');
     if (el.startCameraScanBtn) el.startCameraScanBtn.classList.add('hidden');
-    if (el.stopCameraScanBtn) el.stopCameraScanBtn.classList.remove('hidden');
 
     barcodeScannerInst = Barcode.createCameraScanner({
       videoEl: el.barcodeVideo,
@@ -1886,40 +2335,250 @@
         stopBarcodeCamera();
         if (el.barcodeCameraStatus) el.barcodeCameraStatus.textContent = msg;
       },
+      onZoomChange: function (info) {
+        if (!el.barcodeZoomBtn) return;
+        if (info && info.supported) {
+          el.barcodeZoomBtn.classList.remove('hidden');
+          const z = Number(info.zoom) || 1;
+          el.barcodeZoomBtn.textContent = z > 1.25 ? '🔍 ' + z.toFixed(1) + '×' : '🔍 1×';
+        } else {
+          el.barcodeZoomBtn.classList.add('hidden');
+        }
+      },
       onDetected: function (hit) {
         const val = hit && hit.code ? hit.code : '';
         stopBarcodeCamera();
         if (!val) return;
-        el.manualBarcodeInput.value = val;
-        el.barcodeCameraStatus.textContent = '✓ Scanned barcode: ' + val;
+        if (el.manualBarcodeInput) el.manualBarcodeInput.value = val;
+        if (el.barcodeCameraStatus) {
+          el.barcodeCameraStatus.textContent = '✓ Scanned barcode: ' + val + (hit.format ? ' (' + hit.format + ')' : '');
+        }
         showToast('📷 Scanned ' + val);
         runBarcodeLookup(val);
       }
     });
 
-    cameraScanActive = true;
     await barcodeScannerInst.start();
+  }
+
+  async function scanBarcodeWithVisionAI(imagePayload) {
+    const syncKey = getStoredSyncKey();
+    if (!syncKey) {
+      return { ok: false, reason: 'unpaired' };
+    }
+    if (global.navigator && global.navigator.onLine === false) {
+      return { ok: false, reason: 'offline' };
+    }
+
+    try {
+      const resp = await fetch('/api/barcode-ocr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + syncKey
+        },
+        body: JSON.stringify(imagePayload)
+      });
+      const data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) {
+        return { ok: false, status: resp.status, error: data.error, message: data.message };
+      }
+      return { ok: true, data: data };
+    } catch (e) {
+      return { ok: false, reason: 'network' };
+    }
+  }
+
+  function applyVisionBarcodeResult(data) {
+    if (!data) return false;
+    const detectedCode = String(data.barcode || data.item_number || '').trim();
+    const prefill = {
+      display_name: data.product_name || '',
+      price: data.price !== null && data.price !== undefined && Number.isFinite(Number(data.price)) ? Number(data.price) : null,
+      section: data.section_hint || null,
+      is_variable_weight: Boolean(data.is_variable_weight)
+    };
+
+    if (detectedCode) {
+      if (el.manualBarcodeInput) el.manualBarcodeInput.value = detectedCode;
+      if (el.barcodeCameraStatus) {
+        el.barcodeCameraStatus.textContent = '✨ AI Vision read ' + detectedCode + (prefill.display_name ? ' · ' + prefill.display_name : '');
+      }
+      showToast('✨ AI Vision read ' + detectedCode);
+      runBarcodeLookup(detectedCode, prefill);
+      return true;
+    }
+
+    if (prefill.display_name) {
+      const synthKey = makeSkuKeyFromName(prefill.display_name);
+      if (el.barcodeCameraStatus) {
+        el.barcodeCameraStatus.textContent = '✨ AI Vision identified "' + prefill.display_name + '" — confirm details below!';
+      }
+      showToast('✨ Identified "' + prefill.display_name + '"');
+      renderBarcodeLearnForm({
+        found: false,
+        sku: null,
+        normalized_key: synthKey,
+        raw_barcode: '',
+        is_variable_weight: prefill.is_variable_weight
+      }, prefill);
+      return true;
+    }
+
+    return false;
+  }
+
+  async function handleSnapCameraFrame() {
+    if (!barcodeScannerInst || !barcodeScannerInst.isActive()) return;
+    const Barcode = CS.Barcode;
+    if (el.snapCameraFrameBtn) el.snapCameraFrameBtn.disabled = true;
+    if (el.barcodeCameraStatus) el.barcodeCameraStatus.textContent = 'Capturing frame & decoding on-device…';
+
+    try {
+      const frameBlob = typeof barcodeScannerInst.captureFrameBlob === 'function'
+        ? await barcodeScannerInst.captureFrameBlob('image/jpeg', 0.9)
+        : null;
+
+      // 1. Try local ZXing decode first (instant, 100% offline)
+      if (frameBlob && Barcode && typeof Barcode.decodeImageFile === 'function') {
+        const localHit = await Barcode.decodeImageFile(frameBlob);
+        if (localHit && localHit.code) {
+          stopBarcodeCamera();
+          if (el.manualBarcodeInput) el.manualBarcodeInput.value = localHit.code;
+          if (el.barcodeCameraStatus) el.barcodeCameraStatus.textContent = '✓ Decoded from frame: ' + localHit.code;
+          showToast('📷 Scanned ' + localHit.code);
+          runBarcodeLookup(localHit.code);
+          return;
+        }
+      }
+
+      // 2. Fallback to Gemini Vision (/api/barcode-ocr) if paired & online
+      const frameB64 = typeof barcodeScannerInst.captureFrameBase64 === 'function'
+        ? await barcodeScannerInst.captureFrameBase64(0.86)
+        : null;
+
+      if (frameB64 && getStoredSyncKey() && !(global.navigator && global.navigator.onLine === false)) {
+        if (el.barcodeCameraStatus) el.barcodeCameraStatus.textContent = 'No sharp barcode locally — reading frame with AI Vision…';
+        const aiRes = await scanBarcodeWithVisionAI(frameB64);
+        if (aiRes.ok && applyVisionBarcodeResult(aiRes.data)) {
+          stopBarcodeCamera();
+          return;
+        }
+        if (el.barcodeCameraStatus) {
+          el.barcodeCameraStatus.textContent = aiRes.message || 'Could not read barcode or label in frame — try better light, get 6–8 in away, or type digits below.';
+        }
+      } else if (el.barcodeCameraStatus) {
+        el.barcodeCameraStatus.textContent = 'No sharp barcode in frame — hold 6–8 in away in good light, or pair phone for AI Vision fallback.';
+      }
+    } finally {
+      if (el.snapCameraFrameBtn) el.snapCameraFrameBtn.disabled = false;
+    }
   }
 
   async function handleBarcodePhotoFile(file) {
     if (!file) return;
     const Barcode = CS.Barcode;
-    if (!Barcode || typeof Barcode.decodeImageFile !== 'function') return;
     stopBarcodeCamera();
-    el.barcodeCameraStatus.textContent = 'Reading barcode from photo (100% on-device)…';
-    const hit = await Barcode.decodeImageFile(file);
+
+    if (el.barcodeCameraStatus) {
+      el.barcodeCameraStatus.textContent = 'Reading barcode from photo (on-device ZXing)…';
+    }
+
+    // 1. Local ZXing-WASM decode first (<100ms, 100% offline!)
+    let hit = null;
+    if (Barcode && typeof Barcode.decodeImageFile === 'function') {
+      hit = await Barcode.decodeImageFile(file);
+    }
+
     if (hit && hit.code) {
-      el.manualBarcodeInput.value = hit.code;
-      el.barcodeCameraStatus.textContent = '✓ Read barcode from photo: ' + hit.code;
+      if (el.manualBarcodeInput) el.manualBarcodeInput.value = hit.code;
+      if (el.barcodeCameraStatus) {
+        el.barcodeCameraStatus.textContent = '✓ Read barcode from photo: ' + hit.code + (hit.format ? ' (' + hit.format + ')' : '');
+      }
       showToast('📷 Read barcode ' + hit.code);
       runBarcodeLookup(hit.code);
-    } else {
-      el.barcodeCameraStatus.textContent = 'Could not read a sharp UPC/EAN barcode in that photo — try getting closer in good light, or type the digits below.';
-      showToast('Could not detect barcode in photo — try closer & sharper.');
+      return;
+    }
+
+    // 2. Automatic Gemini Vision fallback when paired + online
+    if (getStoredSyncKey() && !(global.navigator && global.navigator.onLine === false)) {
+      if (el.barcodeCameraStatus) {
+        el.barcodeCameraStatus.textContent = 'Reading label / shelf tag with AI Vision…';
+      }
+      const compressed = await compressReceiptImage(file);
+      const aiRes = await scanBarcodeWithVisionAI(compressed);
+      if (aiRes.ok && applyVisionBarcodeResult(aiRes.data)) {
+        return;
+      }
+      if (el.barcodeCameraStatus) {
+        el.barcodeCameraStatus.textContent = aiRes.message || 'Could not read a barcode or product label from that photo — try brighter light or enter digits below.';
+      }
+      showToast('Could not read barcode — try a clearer photo or type digits.');
+      return;
+    }
+
+    if (el.barcodeCameraStatus) {
+      el.barcodeCameraStatus.textContent = 'Could not read a sharp barcode offline — hold 6–8 in away, pair phone for AI Vision fallback, or enter digits below.';
+    }
+    showToast('Could not detect barcode in photo — try closer & sharper.');
+  }
+
+  function renderBarcodeLearnForm(lookup, prefill) {
+    lastBarcodeLookup = lookup;
+    barcodeSectionTouched = false;
+    const pf = prefill && typeof prefill === 'object' ? prefill : {};
+
+    let defaultSection = 'pantry';
+    if (pf.section && Layout.SECTION_MAP && Layout.SECTION_MAP[pf.section]) {
+      defaultSection = pf.section;
+    } else if (lookup.is_variable_weight || pf.is_variable_weight) {
+      defaultSection = 'meat_deli';
+    } else if (pf.display_name && Ingestion && typeof Ingestion.lookupStaples === 'function') {
+      const staple = Ingestion.lookupStaples(pf.display_name, Layout.COSTCO_STAPLES);
+      const sec = staple && staple.entry ? staple.entry.section : (staple && staple.section);
+      if (sec) defaultSection = sec;
+    }
+
+    const prefillName = pf.display_name ? String(pf.display_name) : '';
+    const prefillPrice = pf.price !== null && pf.price !== undefined && Number.isFinite(Number(pf.price))
+      ? Number(pf.price).toFixed(2)
+      : '';
+
+    const vwNote = lookup.is_variable_weight
+      ? '⚖️ Variable-weight barcode normalized to persistent key <code>' + escapeHtml(lookup.normalized_key) + '</code>'
+      : 'New barcode / item # <code>' + escapeHtml(lookup.normalized_key) + '</code> — lock it in once!';
+
+    if (!el.barcodeResultWrap) return;
+    el.barcodeResultWrap.classList.remove('hidden');
+    el.barcodeResultWrap.innerHTML =
+      '<div class="camera-status-text">' + vwNote + '</div>' +
+      '<form id="barcodeLearnForm" class="sync-form">' +
+        '<div class="learn-grid">' +
+          '<input type="text" id="bcLearnName" class="text-input" value="' + escapeHtml(prefillName) + '" placeholder="Product name (e.g., Kerrygold Irish Butter)" required />' +
+          '<input type="number" id="bcLearnPrice" step="0.01" min="0" inputmode="decimal" class="text-input tabular" value="' + escapeHtml(prefillPrice) + '" placeholder="$0.00" />' +
+        '</div>' +
+        '<select id="bcLearnSection" class="text-input" aria-label="Southlake warehouse section">' +
+          buildSectionOptionsHtml(defaultSection) +
+        '</select>' +
+        '<div class="learn-toggles">' +
+          '<label class="check-toggle-lbl">' +
+            '<input type="checkbox" id="bcLearnBrand" checked />' +
+            '<span>🏷️ Brand-specific</span>' +
+          '</label>' +
+          '<label class="check-toggle-lbl">' +
+            '<input type="checkbox" id="bcLearnPin" />' +
+            '<span>📌 Pin to Routine</span>' +
+          '</label>' +
+        '</div>' +
+        '<button type="submit" class="btn btn-terracotta btn-full">Save &amp; Add to Draft</button>' +
+      '</form>';
+
+    if (typeof el.barcodeResultWrap.scrollIntoView === 'function') {
+      el.barcodeResultWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }
 
-  function runBarcodeLookup(rawCode) {
+  function runBarcodeLookup(rawCode, prefill) {
     const trimmed = String(rawCode || '').trim();
     if (!trimmed) {
       showToast('Enter a barcode or Costco item number.');
@@ -1930,11 +2589,14 @@
     lastBarcodeLookup = lookup;
 
     if (!lookup.normalized_key) {
-      el.barcodeResultWrap.classList.remove('hidden');
-      el.barcodeResultWrap.innerHTML = '<div class="camera-status-text">Could not recognize a valid numeric barcode or item #.</div>';
+      if (el.barcodeResultWrap) {
+        el.barcodeResultWrap.classList.remove('hidden');
+        el.barcodeResultWrap.innerHTML = '<div class="camera-status-text">Could not recognize a valid numeric barcode or item #.</div>';
+      }
       return;
     }
 
+    if (!el.barcodeResultWrap) return;
     el.barcodeResultWrap.classList.remove('hidden');
 
     if (lookup.found && lookup.sku) {
@@ -1956,41 +2618,18 @@
           '<button type="button" id="barcodeAddDraftBtn" class="btn btn-primary btn-sm">+ Add to Draft</button>' +
           '<button type="button" id="barcodeLogBuyBtn" class="btn btn-secondary btn-sm">✓ Log Buy Today</button>' +
         '</div>';
-    } else {
-      const vwNote = lookup.is_variable_weight
-        ? '⚖️ Variable-weight barcode normalized to persistent key <code>' + escapeHtml(lookup.normalized_key) + '</code>'
-        : 'New barcode / item # <code>' + escapeHtml(lookup.normalized_key) + '</code> — lock it in once!';
-      el.barcodeResultWrap.innerHTML =
-        '<div class="camera-status-text">' + vwNote + '</div>' +
-        '<form id="barcodeLearnForm" class="sync-form">' +
-          '<div class="learn-grid">' +
-            '<input type="text" id="bcLearnName" class="text-input" placeholder="Product name (e.g., Kerrygold Irish Butter)" required />' +
-            '<input type="number" id="bcLearnPrice" step="0.01" min="0" inputmode="decimal" class="text-input tabular" placeholder="$0.00" />' +
-          '</div>' +
-          '<select id="bcLearnSection" class="text-input" aria-label="Southlake warehouse section">' +
-            buildSectionOptionsHtml('pantry') +
-          '</select>' +
-          '<div class="learn-toggles">' +
-            '<label class="check-toggle-lbl">' +
-              '<input type="checkbox" id="bcLearnBrand" checked />' +
-              '<span>🏷️ Brand-specific</span>' +
-            '</label>' +
-            '<label class="check-toggle-lbl">' +
-              '<input type="checkbox" id="bcLearnPin" />' +
-              '<span>📌 Pin to Routine</span>' +
-            '</label>' +
-          '</div>' +
-          '<button type="submit" class="btn btn-terracotta btn-full">Save &amp; Add to Draft</button>' +
-        '</form>';
 
-      const nameInp = document.getElementById('bcLearnName');
-      if (nameInp) nameInp.focus();
+      if (typeof el.barcodeResultWrap.scrollIntoView === 'function') {
+        el.barcodeResultWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    } else {
+      renderBarcodeLearnForm(lookup, prefill);
     }
   }
 
   // --- Paste Apple Notes Modal ---
   function importNotesList(replaceMode) {
-    const raw = String(el.pasteModalTextarea.value || '').trim();
+    const raw = String((el.pasteModalTextarea && el.pasteModalTextarea.value) || '').trim();
     if (!raw) {
       showToast('Paste your grocery list first.');
       return;
@@ -2005,7 +2644,7 @@
     const snap = captureUndoSnapshot();
     if (replaceMode) {
       state.active_list = [];
-      state.list_epoch = Sync ? Sync.bumpListEpoch() : Date.now();
+      state.list_epoch = Sync ? Sync.bumpListEpoch() : Math.max(Date.now(), (state.list_epoch || 0) + 1);
     }
 
     for (let i = 0; i < parsed.items.length; i++) {
@@ -2013,10 +2652,11 @@
     }
 
     refreshWeeklyDraft({ skipAutoAdd: true });
-    saveAndSync({ replaceList: Boolean(replaceMode) });
+    // Avoid double list_epoch bump: Sync.bumpListEpoch() already bumped once above
+    saveAndSync();
     renderAll();
 
-    el.pasteModalTextarea.value = '';
+    if (el.pasteModalTextarea) el.pasteModalTextarea.value = '';
     closeModal(el.pasteModal);
 
     showToast(
@@ -2047,9 +2687,11 @@
       }
     }
 
-    el.finishTripCountLine.textContent = checked.length + (checked.length === 1 ? ' item checked off' : ' items checked off');
-    el.finishTripSpendLine.textContent = 'Est. cart total: ' + formatMoney(spend);
-    el.finishTripDateInput.value = Habits.todayIso();
+    if (el.finishTripCountLine) {
+      el.finishTripCountLine.textContent = checked.length + (checked.length === 1 ? ' item checked off' : ' items checked off');
+    }
+    if (el.finishTripSpendLine) el.finishTripSpendLine.textContent = 'Est. cart total: ' + formatMoney(spend);
+    if (el.finishTripDateInput) el.finishTripDateInput.value = Habits.todayIso();
     openModal(el.finishTripModal);
   }
 
@@ -2061,17 +2703,17 @@
     }
 
     const snap = captureUndoSnapshot();
-    const tripDate = Habits.isValidIsoDate(el.finishTripDateInput.value)
+    const tripDate = Habits.isValidIsoDate(el.finishTripDateInput && el.finishTripDateInput.value)
       ? el.finishTripDateInput.value
       : Habits.todayIso();
 
+    // Pass sku_key: it.sku_key || null so Habits.recordTripPurchases deduplicates by display_name!
     const purchasedEntries = checked.map(function (it) {
       return {
-        sku_key: it.sku_key || makeSkuKeyFromName(it.display_name),
+        sku_key: it.sku_key || null,
         display_name: it.display_name,
         section: it.section,
-        price: it.est_price,
-        is_pinned_routine: it.list_category === 'routine_staple' ? undefined : undefined
+        price: it.est_price
       };
     });
 
@@ -2085,7 +2727,6 @@
     state.sku_catalog = recorded.skuCatalog;
     state.trip_dates = recorded.tripDates;
 
-    // Remove checked items from active_list & record deletions for sync tombstones
     const remaining = [];
     for (let i = 0; i < state.active_list.length; i++) {
       const it = state.active_list[i];
@@ -2157,10 +2798,12 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 11. POINTER EVENTS DRAG-AND-DROP FOR LAYOUT VIEW
+  // 12. POINTER EVENTS DRAG-AND-DROP FOR LAYOUT VIEW (GAP-FREE + LIVE MAP LINK)
   // ---------------------------------------------------------------------------
 
   function bindLayoutDragEvents() {
+    if (!el.layoutZoneList) return;
+
     el.layoutZoneList.addEventListener('pointerdown', function (e) {
       const handle = e.target.closest('.drag-handle');
       if (!handle) return;
@@ -2194,21 +2837,16 @@
       const dy = e.clientY - layoutDragState.startY;
       layoutDragState.rowEl.style.transform = 'translateY(' + dy + 'px)';
 
+      // Compare clientY against row midpoint (nearest midpoint) so dropping in the 8px gap NEVER reverts!
       let hoverIdx = layoutDragState.fromIndex;
+      let bestDist = Infinity;
       for (let i = 0; i < layoutDragState.rects.length; i++) {
         const rect = layoutDragState.rects[i];
         const midY = rect.top + rect.height / 2;
-        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+        const dist = Math.abs(e.clientY - midY);
+        if (dist < bestDist) {
+          bestDist = dist;
           hoverIdx = i;
-          break;
-        }
-        if (i === 0 && e.clientY < midY) {
-          hoverIdx = 0;
-          break;
-        }
-        if (i === layoutDragState.rects.length - 1 && e.clientY > midY) {
-          hoverIdx = i;
-          break;
         }
       }
 
@@ -2217,6 +2855,9 @@
         for (let i = 0; i < layoutDragState.rows.length; i++) {
           layoutDragState.rows[i].classList.toggle('is-drop-target', i === hoverIdx && i !== layoutDragState.fromIndex);
         }
+        // Live tentative route preview on the Southlake floor plan!
+        const tentative = Layout.reorderSections(state.household.section_order, layoutDragState.fromIndex, hoverIdx);
+        renderMainFloorPlan(tentative);
       }
     });
 
@@ -2233,6 +2874,8 @@
 
       if (st.targetIndex !== st.fromIndex) {
         moveLayoutSection(st.fromIndex, st.targetIndex);
+      } else {
+        renderMainFloorPlan();
       }
     }
 
@@ -2241,67 +2884,65 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 12. EVENT BINDING
+  // 13. EVENT BINDING (100% NULL-GUARDED AGAINST VERSION SKEW)
   // ---------------------------------------------------------------------------
 
   function bindEvents() {
     // 4-tab navigation
-    el.mainTabBar.addEventListener('click', function (e) {
+    on(el.mainTabBar, 'click', function (e) {
       const btn = e.target.closest('.nav-tab-btn');
       if (!btn) return;
       setActiveView(btn.getAttribute('data-view'));
     });
 
     // Header actions
-    el.syncStatusBtn.addEventListener('click', function () { openModal(el.syncModal); });
-    el.shopHudSyncBtn.addEventListener('click', function () { openModal(el.syncModal); });
-    el.openScannerBtn.addEventListener('click', function () { openScannerModal('receipt'); });
+    on(el.syncStatusBtn, 'click', function () { openModal(el.syncModal); });
+    on(el.openScannerBtn, 'click', function () { openScannerModal('receipt'); });
 
-    // Toast action button (Undo / Reload)
-    el.toastActionBtn.addEventListener('click', function () {
+    // Toast action button (Undo)
+    on(el.toastActionBtn, 'click', function () {
       const fn = toastActionHandler;
       hideToast();
       if (typeof fn === 'function') fn();
     });
 
     // --- VIEW 1: Smart Search & Autocomplete ---
-    el.smartSearchInput.addEventListener('input', function () {
+    on(el.smartSearchInput, 'input', function () {
       const val = el.smartSearchInput.value;
-      el.smartSearchClearBtn.classList.toggle('hidden', !val);
+      if (el.smartSearchClearBtn) el.smartSearchClearBtn.classList.toggle('hidden', !val);
       renderAutocomplete(val, el.autocompleteList, el.smartSearchInput);
     });
 
-    el.smartSearchClearBtn.addEventListener('click', function () {
-      el.smartSearchInput.value = '';
-      el.smartSearchClearBtn.classList.add('hidden');
+    on(el.smartSearchClearBtn, 'click', function () {
+      if (el.smartSearchInput) el.smartSearchInput.value = '';
+      if (el.smartSearchClearBtn) el.smartSearchClearBtn.classList.add('hidden');
       closeAutocomplete(el.autocompleteList, el.smartSearchInput);
-      el.smartSearchInput.focus();
+      if (el.smartSearchInput) el.smartSearchInput.focus();
     });
 
-    el.smartSearchForm.addEventListener('submit', function (e) {
+    on(el.smartSearchForm, 'submit', function (e) {
       e.preventDefault();
-      if (addFreeTextSingleItem(el.smartSearchInput.value, 'draft')) {
-        el.smartSearchInput.value = '';
-        el.smartSearchClearBtn.classList.add('hidden');
+      if (addFreeTextSingleItem(el.smartSearchInput ? el.smartSearchInput.value : '')) {
+        if (el.smartSearchInput) el.smartSearchInput.value = '';
+        if (el.smartSearchClearBtn) el.smartSearchClearBtn.classList.add('hidden');
         closeAutocomplete(el.autocompleteList, el.smartSearchInput);
       }
     });
 
-    el.autocompleteList.addEventListener('click', function (e) {
+    on(el.autocompleteList, 'click', function (e) {
       const row = e.target.closest('.ac-row');
       if (!row) return;
       const idx = Number(row.getAttribute('data-ac-idx'));
       const list = el.autocompleteList._suggestions || [];
       if (list[idx]) {
         addAutocompleteSuggestion(list[idx]);
-        el.smartSearchInput.value = '';
-        el.smartSearchClearBtn.classList.add('hidden');
+        if (el.smartSearchInput) el.smartSearchInput.value = '';
+        if (el.smartSearchClearBtn) el.smartSearchClearBtn.classList.add('hidden');
         closeAutocomplete(el.autocompleteList, el.smartSearchInput);
-        el.smartSearchInput.focus();
+        if (el.smartSearchInput) el.smartSearchInput.focus();
       }
     });
 
-    // Close autocomplete when tapping outside
     document.addEventListener('click', function (e) {
       if (!e.target.closest('.search-field-wrap')) {
         closeAutocomplete(el.autocompleteList, el.smartSearchInput);
@@ -2310,22 +2951,22 @@
     });
 
     // Action strip & Welcome buttons
-    el.actionScanReceiptBtn.addEventListener('click', function () { openScannerModal('receipt'); });
-    el.actionScanBarcodeBtn.addEventListener('click', function () { openScannerModal('barcode'); });
-    el.actionPasteNotesBtn.addEventListener('click', function () {
+    on(el.actionScanReceiptBtn, 'click', function () { openScannerModal('receipt'); });
+    on(el.actionScanBarcodeBtn, 'click', function () { openScannerModal('barcode'); });
+    on(el.actionPasteNotesBtn, 'click', function () {
       openModal(el.pasteModal);
-      setTimeout(function () { el.pasteModalTextarea.focus(); }, 60);
+      setTimeout(function () { if (el.pasteModalTextarea) el.pasteModalTextarea.focus(); }, 60);
     });
 
-    el.welcomeScanReceiptBtn.addEventListener('click', function () { openScannerModal('receipt'); });
-    el.welcomePasteNotesBtn.addEventListener('click', function () {
+    on(el.welcomeScanReceiptBtn, 'click', function () { openScannerModal('receipt'); });
+    on(el.welcomePasteNotesBtn, 'click', function () {
       openModal(el.pasteModal);
-      setTimeout(function () { el.pasteModalTextarea.focus(); }, 60);
+      setTimeout(function () { if (el.pasteModalTextarea) el.pasteModalTextarea.focus(); }, 60);
     });
-    el.welcomeSeedStaplesBtn.addEventListener('click', seedStarterStaples);
+    on(el.welcomeSeedStaplesBtn, 'click', seedStarterStaples);
 
     // Running Low Soon chips
-    el.dueSoonChips.addEventListener('click', function (e) {
+    on(el.dueSoonChips, 'click', function (e) {
       const chip = e.target.closest('.due-soon-chip');
       if (!chip) return;
       const skuKey = chip.getAttribute('data-due-sku');
@@ -2344,7 +2985,7 @@
       showToast('Added "' + sku.display_name + '" to weekly draft');
     });
 
-    // Draft list delegation (qty, pin, dismiss, section select)
+    // Draft list delegation
     function handleDraftContainerClick(e) {
       const qtyBtn = e.target.closest('[data-qty-delta]');
       if (qtyBtn) {
@@ -2361,16 +3002,16 @@
         dismissOrRemoveDraftItem(dismissBtn.getAttribute('data-dismiss-item'));
       }
     }
-    el.routineList.addEventListener('click', handleDraftContainerClick);
-    el.adHocList.addEventListener('click', handleDraftContainerClick);
+    on(el.routineList, 'click', handleDraftContainerClick);
+    on(el.adHocList, 'click', handleDraftContainerClick);
 
-    el.adHocList.addEventListener('change', function (e) {
+    on(el.adHocList, 'change', function (e) {
       const sel = e.target.closest('[data-section-select]');
       if (!sel) return;
       updateItemSection(sel.getAttribute('data-section-select'), sel.value);
     });
 
-    el.clearAdHocBtn.addEventListener('click', function () {
+    on(el.clearAdHocBtn, 'click', function () {
       const snap = captureUndoSnapshot();
       const kept = [];
       for (let i = 0; i < state.active_list.length; i++) {
@@ -2391,15 +3032,15 @@
       }, 4200);
     });
 
-    el.startShopLoopBtn.addEventListener('click', function () { setActiveView('shop'); });
+    on(el.startShopLoopBtn, 'click', function () { setActiveView('shop'); });
 
-    el.draftResetListBtn.addEventListener('click', function () {
+    on(el.draftResetListBtn, 'click', function () {
       if (state.active_list.length === 0) return;
       const snap = captureUndoSnapshot();
       state.active_list = [];
-      state.list_epoch = Sync ? Sync.bumpListEpoch() : Date.now();
+      state.list_epoch = Sync ? Sync.bumpListEpoch() : Math.max(Date.now(), (state.list_epoch || 0) + 1);
       refreshWeeklyDraft({ skipAutoAdd: true });
-      saveAndSync({ replaceList: true });
+      saveAndSync();
       renderAll();
       showToast('Cleared active list', {
         label: 'Undo',
@@ -2408,53 +3049,65 @@
     });
 
     // --- VIEW 2: Shop Mode ---
-    el.shopEmptyGoDraftBtn.addEventListener('click', function () { setActiveView('draft'); });
+    on(el.shopEmptyGoDraftBtn, 'click', function () { setActiveView('draft'); });
 
-    el.dockAddBtn.addEventListener('click', function () {
+    on(el.shopAddToggleBtn, 'click', function () {
+      if (!el.shopQuickAddWrap) return;
       const opening = el.shopQuickAddWrap.classList.contains('hidden');
       el.shopQuickAddWrap.classList.toggle('hidden', !opening);
-      el.dockAddBtn.classList.toggle('is-active', opening);
-      if (opening) {
+      el.shopAddToggleBtn.classList.toggle('is-active', opening);
+      if (opening && el.shopQuickAddInput) {
         el.shopQuickAddInput.focus();
       } else {
         closeAutocomplete(el.shopAutocompleteList, el.shopQuickAddInput);
       }
     });
 
-    el.dockHideDoneBtn.addEventListener('click', function () {
+    on(el.shopMiniMapBtn, 'click', function () {
+      state.showShopMiniMap = !state.showShopMiniMap;
+      persistState();
+      renderActiveView();
+    });
+
+    on(el.shopMapPinLayer, 'click', function (e) {
+      const pin = e.target.closest('[data-shop-pin]');
+      if (!pin) return;
+      jumpToShopStopCard(pin.getAttribute('data-shop-pin'));
+    });
+
+    on(el.shopHideDoneBtn, 'click', function () {
       state.hideDoneInShop = !state.hideDoneInShop;
       persistState();
       renderActiveView();
     });
 
-    el.dockFinishTripBtn.addEventListener('click', openFinishTripModal);
-    el.dockDraftBtn.addEventListener('click', function () { setActiveView('draft'); });
+    on(el.shopFinishTripBtn, 'click', openFinishTripModal);
 
-    el.shopQuickAddInput.addEventListener('input', function () {
+    on(el.shopQuickAddInput, 'input', function () {
       renderAutocomplete(el.shopQuickAddInput.value, el.shopAutocompleteList, el.shopQuickAddInput);
     });
 
-    el.shopQuickAddForm.addEventListener('submit', function (e) {
+    on(el.shopQuickAddForm, 'submit', function (e) {
       e.preventDefault();
-      if (addFreeTextSingleItem(el.shopQuickAddInput.value, 'shop')) {
-        el.shopQuickAddInput.value = '';
+      if (addFreeTextSingleItem(el.shopQuickAddInput ? el.shopQuickAddInput.value : '')) {
+        if (el.shopQuickAddInput) el.shopQuickAddInput.value = '';
         closeAutocomplete(el.shopAutocompleteList, el.shopQuickAddInput);
       }
     });
 
-    el.shopAutocompleteList.addEventListener('click', function (e) {
+    on(el.shopAutocompleteList, 'click', function (e) {
       const row = e.target.closest('.ac-row');
       if (!row) return;
       const idx = Number(row.getAttribute('data-ac-idx'));
       const list = el.shopAutocompleteList._suggestions || [];
       if (list[idx]) {
         addAutocompleteSuggestion(list[idx]);
-        el.shopQuickAddInput.value = '';
+        if (el.shopQuickAddInput) el.shopQuickAddInput.value = '';
         closeAutocomplete(el.shopAutocompleteList, el.shopQuickAddInput);
       }
     });
 
-    el.shopStopsContainer.addEventListener('click', function (e) {
+    on(el.shopStopsContainer, 'click', function (e) {
       const okBtn = e.target.closest('[data-price-ok]');
       if (okBtn) {
         e.stopPropagation();
@@ -2486,7 +3139,7 @@
       }
     });
 
-    el.shopStopsContainer.addEventListener('keydown', function (e) {
+    on(el.shopStopsContainer, 'keydown', function (e) {
       if (e.target && e.target.id === 'shopPriceEditInput') {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -2504,28 +3157,47 @@
       }
     });
 
-    // --- VIEW 3: Layout Reordering ---
-    el.layoutZoneList.addEventListener('click', function (e) {
-      const btn = e.target.closest('[data-move-index]');
-      if (!btn || btn.disabled) return;
-      const idx = Number(btn.getAttribute('data-move-index'));
-      const dir = Number(btn.getAttribute('data-move-dir'));
-      moveLayoutSection(idx, idx + dir);
+    // --- VIEW 3: Interactive Floor Plan & Layout Reordering ---
+    on(el.calibrateMapBtn, 'click', function () {
+      isCalibratingMap = !isCalibratingMap;
+      calibratingSelectedPinId = null;
+      renderMainFloorPlan();
     });
-    el.resetLayoutOrderBtn.addEventListener('click', resetLayoutOrder);
+
+    on(el.resetMapPinsBtn, 'click', resetMapPinsToDefault);
+    on(el.resetLayoutOrderBtn, 'click', resetLayoutOrder);
+
+    on(el.layoutZoneList, 'click', function (e) {
+      const btn = e.target.closest('[data-move-index]');
+      if (btn) {
+        if (btn.disabled) return;
+        const idx = Number(btn.getAttribute('data-move-index'));
+        const dir = Number(btn.getAttribute('data-move-dir'));
+        moveLayoutSection(idx, idx + dir);
+        return;
+      }
+      if (e.target.closest('.drag-handle')) return;
+      const row = e.target.closest('.layout-zone-row');
+      if (row) {
+        const secId = row.getAttribute('data-section-id');
+        if (secId) highlightLayoutZone(secId, false);
+      }
+    });
+
     bindLayoutDragEvents();
+    bindMapCalibrationEvents();
 
     // --- VIEW 4: SKU Catalog ---
-    el.catalogAddViaScanBtn.addEventListener('click', function () { openScannerModal('receipt'); });
-    el.catalogEmptyScanBtn.addEventListener('click', function () { openScannerModal('receipt'); });
-    el.catalogEmptySeedBtn.addEventListener('click', seedStarterStaples);
+    on(el.catalogAddViaScanBtn, 'click', function () { openScannerModal('receipt'); });
+    on(el.catalogEmptyScanBtn, 'click', function () { openScannerModal('receipt'); });
+    on(el.catalogEmptySeedBtn, 'click', seedStarterStaples);
 
-    el.catalogSearchInput.addEventListener('input', function () {
+    on(el.catalogSearchInput, 'input', function () {
       state.catalogQuery = el.catalogSearchInput.value;
       renderCatalogView();
     });
 
-    el.catalogFilterBar.addEventListener('click', function (e) {
+    on(el.catalogFilterBar, 'click', function (e) {
       const pill = e.target.closest('.filter-pill');
       if (!pill) return;
       state.catalogFilter = pill.getAttribute('data-filter') || 'all';
@@ -2533,15 +3205,30 @@
       renderCatalogView();
     });
 
-    el.catalogList.addEventListener('click', function (e) {
+    on(el.catalogList, 'click', function (e) {
       const pinBtn = e.target.closest('[data-cat-pin]');
       if (pinBtn) {
         const key = pinBtn.getAttribute('data-cat-pin');
+        const now = Date.now();
         const res = Habits.togglePinRoutine(state.sku_catalog, key);
         state.sku_catalog = res.skuCatalog;
+
+        // Sync list_category on matching active_list item & clear dismissal when pinning
+        for (let i = 0; i < state.active_list.length; i++) {
+          if (state.active_list[i].sku_key === key) {
+            state.active_list[i].list_category = res.isPinned ? 'routine_staple' : 'ad_hoc';
+            state.active_list[i].updatedAt = now;
+          }
+        }
+        if (res.isPinned && state.dismissed_routine[key]) {
+          state.dismissed_routine = Habits.restoreDismissedRoutine(state.dismissed_routine, key);
+        }
+
         recomputeCatalogRatios();
         if (res.isPinned) {
           refreshWeeklyDraft();
+        } else {
+          refreshWeeklyDraft({ skipAutoAdd: true });
         }
         saveAndSync();
         renderAll();
@@ -2554,7 +3241,7 @@
         const key = addBtn.getAttribute('data-cat-add');
         const sku = findSkuByKey(key);
         if (!sku) return;
-        addOrIncrementActiveItem({
+        const addRes = addOrIncrementActiveItem({
           sku_key: sku.sku_key,
           display_name: sku.display_name,
           section: sku.section,
@@ -2564,7 +3251,11 @@
         refreshWeeklyDraft({ skipAutoAdd: true });
         saveAndSync();
         renderAll();
-        showToast('Added "' + sku.display_name + '" to Draft');
+        showToast(
+          addRes.merged
+            ? 'Updated qty: "' + sku.display_name + '" (×' + addRes.item.qty + ') in Draft'
+            : 'Added "' + sku.display_name + '" to Draft'
+        );
         return;
       }
 
@@ -2599,7 +3290,7 @@
       }
     });
 
-    el.catalogList.addEventListener('change', function (e) {
+    on(el.catalogList, 'change', function (e) {
       const sel = e.target.closest('[data-cat-section]');
       if (!sel) return;
       const key = sel.getAttribute('data-cat-section');
@@ -2621,48 +3312,53 @@
     });
 
     // --- MODAL 1: Scanner (Receipt + Barcode) ---
-    el.closeScannerModalBtn.addEventListener('click', function () { closeModal(el.scannerModal); });
-    el.scannerModal.addEventListener('click', function (e) {
+    on(el.closeScannerModalBtn, 'click', function () { closeModal(el.scannerModal); });
+    on(el.scannerModal, 'click', function (e) {
       if (e.target === el.scannerModal) closeModal(el.scannerModal);
     });
-    el.scannerTabReceipt.addEventListener('click', function () { setScannerMode('receipt'); });
-    el.scannerTabBarcode.addEventListener('click', function () { setScannerMode('barcode'); });
+    on(el.scannerTabReceipt, 'click', function () { setScannerMode('receipt'); });
+    on(el.scannerTabBarcode, 'click', function () { setScannerMode('barcode'); });
 
-    el.pasteReceiptClipboardBtn.addEventListener('click', async function () {
+    on(el.receiptOpenPairBtn, 'click', function () {
+      closeModal(el.scannerModal);
+      openModal(el.syncModal);
+    });
+
+    on(el.pasteReceiptClipboardBtn, 'click', async function () {
       try {
         if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.readText) {
           const text = await global.navigator.clipboard.readText();
           if (text && text.trim()) {
-            el.receiptTextarea.value = text;
+            if (el.receiptTextarea) el.receiptTextarea.value = text;
             showToast('📋 Pasted receipt text');
             return;
           }
         }
       } catch (e) {}
-      el.receiptTextarea.focus();
+      if (el.receiptTextarea) el.receiptTextarea.focus();
       showToast('Long-press the box and tap Paste.');
     });
 
-    el.receiptPhotoInput.addEventListener('change', function () {
+    on(el.receiptPhotoInput, 'change', function () {
       const file = el.receiptPhotoInput.files && el.receiptPhotoInput.files[0];
       el.receiptPhotoInput.value = '';
       if (!file) return;
       scanReceiptPhotoWithAI(file);
     });
 
-    el.loadSampleReceiptBtn.addEventListener('click', function () {
-      el.receiptTextarea.value = SAMPLE_SOUTHLAKE_RECEIPT;
-      showToast('Sample Southlake receipt loaded — tap Parse Receipt →');
+    on(el.loadSampleReceiptBtn, 'click', function () {
+      if (el.receiptTextarea) el.receiptTextarea.value = SAMPLE_SOUTHLAKE_RECEIPT;
+      showToast('Sample Southlake receipt loaded — tap Parse Pasted Text →');
     });
 
-    el.parseReceiptBtn.addEventListener('click', parseReceiptInputAndShowReview);
+    on(el.parseReceiptBtn, 'click', parseReceiptInputAndShowReview);
 
-    el.receiptBackToInputBtn.addEventListener('click', function () {
-      el.receiptResultsStep.classList.add('hidden');
-      el.receiptInputStep.classList.remove('hidden');
+    on(el.receiptBackToInputBtn, 'click', function () {
+      if (el.receiptResultsStep) el.receiptResultsStep.classList.add('hidden');
+      if (el.receiptInputStep) el.receiptInputStep.classList.remove('hidden');
     });
 
-    el.receiptLearnList.addEventListener('input', function (e) {
+    on(el.receiptLearnList, 'input', function (e) {
       if (!parsedReceiptState) return;
       const field = e.target.getAttribute('data-learn-field');
       const idx = Number(e.target.getAttribute('data-learn-idx'));
@@ -2675,7 +3371,7 @@
       }
     });
 
-    el.receiptLearnList.addEventListener('change', function (e) {
+    on(el.receiptLearnList, 'change', function (e) {
       if (!parsedReceiptState) return;
       const field = e.target.getAttribute('data-learn-field');
       const idx = Number(e.target.getAttribute('data-learn-idx'));
@@ -2691,27 +3387,58 @@
       }
     });
 
-    el.saveReceiptBtn.addEventListener('click', saveParsedReceipt);
+    on(el.saveReceiptBtn, 'click', saveParsedReceipt);
 
     // Barcode Tab events
-    el.startCameraScanBtn.addEventListener('click', startBarcodeCamera);
-    el.stopCameraScanBtn.addEventListener('click', stopBarcodeCamera);
-    el.barcodePhotoInput.addEventListener('change', function () {
+    on(el.startCameraScanBtn, 'click', startBarcodeCamera);
+    on(el.stopCameraScanBtn, 'click', stopBarcodeCamera);
+    on(el.barcodeZoomBtn, 'click', function () {
+      if (barcodeScannerInst && typeof barcodeScannerInst.toggleZoom === 'function') {
+        barcodeScannerInst.toggleZoom();
+      }
+    });
+    on(el.snapCameraFrameBtn, 'click', handleSnapCameraFrame);
+
+    on(el.barcodePhotoInput, 'change', function () {
       const file = el.barcodePhotoInput.files && el.barcodePhotoInput.files[0];
       el.barcodePhotoInput.value = '';
       if (file) handleBarcodePhotoFile(file);
     });
 
-    el.manualBarcodeForm.addEventListener('submit', function (e) {
+    on(el.manualBarcodeForm, 'submit', function (e) {
       e.preventDefault();
-      runBarcodeLookup(el.manualBarcodeInput.value);
+      runBarcodeLookup(el.manualBarcodeInput ? el.manualBarcodeInput.value : '');
     });
 
-    el.barcodeResultWrap.addEventListener('click', function (e) {
+    // Auto-suggest Southlake section while typing Learn-Once product name
+    on(el.barcodeResultWrap, 'input', function (e) {
+      if (e.target && e.target.id === 'bcLearnName' && !barcodeSectionTouched) {
+        const val = String(e.target.value || '').trim();
+        if (val.length >= 3 && Ingestion && typeof Ingestion.lookupStaples === 'function') {
+          const staple = Ingestion.lookupStaples(val, Layout.COSTCO_STAPLES);
+          const sec = staple && staple.entry ? staple.entry.section : (staple && staple.section);
+          const secEl = document.getElementById('bcLearnSection');
+          if (sec && secEl) {
+            secEl.value = sec;
+          }
+        }
+      }
+    });
+
+    on(el.barcodeResultWrap, 'change', function (e) {
+      if (e.target && e.target.id === 'bcLearnSection') {
+        barcodeSectionTouched = true;
+      }
+    });
+
+    on(el.barcodeResultWrap, 'click', function (e) {
       if (!lastBarcodeLookup) return;
-      if (e.target.id === 'barcodeAddDraftBtn' && lastBarcodeLookup.sku) {
+      const addDraftBtn = e.target.closest('#barcodeAddDraftBtn');
+      const logBuyBtn = e.target.closest('#barcodeLogBuyBtn');
+
+      if (addDraftBtn && lastBarcodeLookup.sku) {
         const sku = lastBarcodeLookup.sku;
-        addOrIncrementActiveItem({
+        const addRes = addOrIncrementActiveItem({
           sku_key: sku.sku_key,
           display_name: sku.display_name,
           section: sku.section,
@@ -2722,8 +3449,8 @@
         saveAndSync();
         renderAll();
         closeModal(el.scannerModal);
-        showToast('Added "' + sku.display_name + '" to Draft');
-      } else if (e.target.id === 'barcodeLogBuyBtn' && lastBarcodeLookup.sku) {
+        showToast(addRes.merged ? 'Updated qty: "' + sku.display_name + '" in Draft' : 'Added "' + sku.display_name + '" to Draft');
+      } else if (logBuyBtn && lastBarcodeLookup.sku) {
         const sku = lastBarcodeLookup.sku;
         const res = Habits.recordTripPurchases(
           state.sku_catalog,
@@ -2740,8 +3467,8 @@
       }
     });
 
-    el.barcodeResultWrap.addEventListener('submit', function (e) {
-      if (e.target.id !== 'barcodeLearnForm' || !lastBarcodeLookup) return;
+    on(el.barcodeResultWrap, 'submit', function (e) {
+      if (!e.target || e.target.id !== 'barcodeLearnForm' || !lastBarcodeLookup) return;
       e.preventDefault();
       const nameVal = String((document.getElementById('bcLearnName') || {}).value || '').trim();
       if (!nameVal) {
@@ -2749,105 +3476,139 @@
         return;
       }
       const priceRaw = String((document.getElementById('bcLearnPrice') || {}).value || '').trim();
-      const priceVal = priceRaw && Number.isFinite(Number(priceRaw)) ? Number(Number(priceRaw).toFixed(2)) : null;
+      let priceVal = null;
+      if (priceRaw !== '') {
+        const num = Number(priceRaw);
+        if (!Number.isFinite(num) || num < 0 || num > 99999) {
+          showToast('Price must be 0 or greater.');
+          return;
+        }
+        priceVal = Number(num.toFixed(2));
+      }
+
       const sectionVal = Layout.getSectionMeta((document.getElementById('bcLearnSection') || {}).value).id;
       const brandVal = Boolean((document.getElementById('bcLearnBrand') || {}).checked);
       const pinVal = Boolean((document.getElementById('bcLearnPin') || {}).checked);
 
       const now = Date.now();
-      const newSku = {
-        sku_key: lastBarcodeLookup.normalized_key,
-        barcode: lastBarcodeLookup.raw_barcode || null,
-        display_name: nameVal,
-        brand_specific: brandVal,
-        section: sectionVal,
-        is_pinned_routine: pinVal,
-        purchase_history_dates: [],
-        avg_interval_days: null,
-        purchase_ratio: 0,
-        last_purchased: null,
-        last_price: priceVal,
-        updatedAt: now
-      };
-      state.sku_catalog.push(newSku);
+      // Link barcode onto existing SKU if display_name already exists in sku_catalog (prevents receipt/UPC duplicate!)
+      const existingByName = findSkuByNormalizedName(nameVal);
+      let savedSku;
+      let linkedExisting = false;
+
+      if (existingByName) {
+        linkedExisting = true;
+        if (lastBarcodeLookup.raw_barcode) {
+          existingByName.barcode = lastBarcodeLookup.raw_barcode;
+        }
+        existingByName.section = sectionVal;
+        existingByName.brand_specific = brandVal;
+        if (pinVal) existingByName.is_pinned_routine = true;
+        if (priceVal !== null) existingByName.last_price = priceVal;
+        existingByName.updatedAt = now;
+        savedSku = existingByName;
+      } else {
+        savedSku = {
+          sku_key: lastBarcodeLookup.normalized_key,
+          barcode: lastBarcodeLookup.raw_barcode || null,
+          display_name: nameVal,
+          brand_specific: brandVal,
+          section: sectionVal,
+          is_pinned_routine: pinVal,
+          purchase_history_dates: [],
+          avg_interval_days: null,
+          purchase_ratio: 0,
+          last_purchased: null,
+          last_price: priceVal,
+          updatedAt: now
+        };
+        state.sku_catalog.push(savedSku);
+      }
+
       addOrIncrementActiveItem({
-        sku_key: newSku.sku_key,
-        display_name: newSku.display_name,
-        section: newSku.section,
-        list_category: pinVal ? 'routine_staple' : 'ad_hoc',
-        est_price: priceVal
+        sku_key: savedSku.sku_key,
+        display_name: savedSku.display_name,
+        section: savedSku.section,
+        list_category: savedSku.is_pinned_routine ? 'routine_staple' : 'ad_hoc',
+        est_price: priceVal !== null ? priceVal : savedSku.last_price
       });
 
       recomputeCatalogRatios();
       refreshWeeklyDraft({ skipAutoAdd: true });
       saveAndSync();
       renderAll();
-      el.manualBarcodeInput.value = '';
-      el.barcodeResultWrap.classList.add('hidden');
+      if (el.manualBarcodeInput) el.manualBarcodeInput.value = '';
+      if (el.barcodeResultWrap) el.barcodeResultWrap.classList.add('hidden');
       closeModal(el.scannerModal);
-      showToast('📷 Learned "' + newSku.display_name + '" & added to Draft!');
+      showToast(
+        linkedExisting
+          ? '🔗 Linked barcode to "' + savedSku.display_name + '" & added to Draft!'
+          : '📷 Learned "' + savedSku.display_name + '" & added to Draft!'
+      );
     });
 
     // --- MODAL 2: Paste Apple Notes ---
-    el.closePasteModalBtn.addEventListener('click', function () { closeModal(el.pasteModal); });
-    el.pasteModal.addEventListener('click', function (e) {
+    on(el.closePasteModalBtn, 'click', function () { closeModal(el.pasteModal); });
+    on(el.pasteModal, 'click', function (e) {
       if (e.target === el.pasteModal) closeModal(el.pasteModal);
     });
-    el.pasteModalClipboardBtn.addEventListener('click', async function () {
+    on(el.pasteModalClipboardBtn, 'click', async function () {
       try {
         if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.readText) {
           const text = await global.navigator.clipboard.readText();
           if (text && text.trim()) {
-            el.pasteModalTextarea.value = text;
+            if (el.pasteModalTextarea) el.pasteModalTextarea.value = text;
             showToast('📋 Pasted from clipboard');
             return;
           }
         }
       } catch (e) {}
-      el.pasteModalTextarea.focus();
+      if (el.pasteModalTextarea) el.pasteModalTextarea.focus();
       showToast('Long-press the text area and tap Paste.');
     });
-    el.pasteModalFileInput.addEventListener('change', function () {
+    on(el.pasteModalFileInput, 'change', function () {
       const file = el.pasteModalFileInput.files && el.pasteModalFileInput.files[0];
+      el.pasteModalFileInput.value = '';
       if (!file) return;
       const reader = new FileReader();
       reader.onload = function () {
-        el.pasteModalTextarea.value = String(reader.result || '');
+        if (el.pasteModalTextarea) el.pasteModalTextarea.value = String(reader.result || '');
         showToast('Loaded ' + file.name);
       };
       reader.readAsText(file);
     });
-    el.pasteModalAppendBtn.addEventListener('click', function () { importNotesList(false); });
-    el.pasteModalReplaceBtn.addEventListener('click', function () { importNotesList(true); });
+    on(el.pasteModalAppendBtn, 'click', function () { importNotesList(false); });
+    on(el.pasteModalReplaceBtn, 'click', function () { importNotesList(true); });
 
     // --- MODAL 3: Finish Trip ---
-    el.closeFinishTripBtn.addEventListener('click', function () { closeModal(el.finishTripModal); });
-    el.cancelFinishTripBtn.addEventListener('click', function () { closeModal(el.finishTripModal); });
-    el.finishTripModal.addEventListener('click', function (e) {
+    on(el.closeFinishTripBtn, 'click', function () { closeModal(el.finishTripModal); });
+    on(el.cancelFinishTripBtn, 'click', function () { closeModal(el.finishTripModal); });
+    on(el.finishTripModal, 'click', function (e) {
       if (e.target === el.finishTripModal) closeModal(el.finishTripModal);
     });
-    el.confirmFinishTripBtn.addEventListener('click', confirmFinishTrip);
+    on(el.confirmFinishTripBtn, 'click', confirmFinishTrip);
 
     // --- MODAL 4: Family Sync Sheet ---
-    el.closeSyncModalBtn.addEventListener('click', function () { closeModal(el.syncModal); });
-    el.syncModal.addEventListener('click', function (e) {
+    on(el.closeSyncModalBtn, 'click', function () { closeModal(el.syncModal); });
+    on(el.syncModal, 'click', function (e) {
       if (e.target === el.syncModal) closeModal(el.syncModal);
     });
 
-    el.syncConnectForm.addEventListener('submit', function (e) {
+    on(el.syncConnectForm, 'submit', function (e) {
       e.preventDefault();
-      const key = String(el.syncKeyInput.value || '').trim();
-      const label = String(el.syncNameUnpairedInput.value || '').trim();
+      const key = String((el.syncKeyInput && el.syncKeyInput.value) || '').trim();
+      const label = String((el.syncNameUnpairedInput && el.syncNameUnpairedInput.value) || '').trim();
       const res = Sync.setPairKey(key, label || undefined);
       if (!res.ok) {
         showToast('Sync key must be at least 6 characters with no spaces.');
         return;
       }
-      el.syncKeyInput.value = '';
+      if (el.syncKeyInput) el.syncKeyInput.value = '';
+      updateReceiptPairingNotice();
       showToast('🔗 Phone paired — syncing with household...');
     });
 
-    el.sendPairLinkBtn.addEventListener('click', async function () {
+    on(el.sendPairLinkBtn, 'click', async function () {
       const url = Sync.buildPairUrl();
       if (!url) {
         showToast('Pair this phone first.');
@@ -2862,7 +3623,9 @@
           });
           return;
         }
-      } catch (e) {}
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
       try {
         if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
           await global.navigator.clipboard.writeText(url);
@@ -2873,84 +3636,107 @@
       showToast('Pair link ready.');
     });
 
-    el.syncNowBtn.addEventListener('click', function () {
-      Sync.pull(getSyncPayload());
+    on(el.syncNowBtn, 'click', async function () {
+      if (!Sync) return;
       showToast('↻ Syncing now...');
+      const st = Sync.getStatus();
+      if (st && st.pendingChanges) {
+        const flushRes = await Sync.flush({ force: true });
+        if (flushRes && flushRes.status === 401) {
+          showToast('Invalid Sync Key — unpair and re-enter key.');
+          return;
+        }
+      }
+      const pullRes = await Sync.pull(getSyncPayload(), { force: true });
+      if (pullRes && pullRes.status === 401) {
+        showToast('Invalid Sync Key — unpair and re-enter key.');
+      } else if (pullRes && pullRes.ok) {
+        showToast('✓ Household sync up to date');
+      }
     });
 
-    el.syncNameEditForm.addEventListener('submit', function (e) {
+    on(el.syncNameEditForm, 'submit', function (e) {
       e.preventDefault();
-      const label = Sync.setDeviceLabel(el.syncNamePairedInput.value);
+      const label = Sync.setDeviceLabel(el.syncNamePairedInput ? el.syncNamePairedInput.value : '');
       showToast('Saved device name: ' + label);
     });
 
-    el.unpairPhoneBtn.addEventListener('click', function () {
+    on(el.unpairPhoneBtn, 'click', function () {
       Sync.unpair();
+      updateReceiptPairingNotice();
       showToast('Unpaired this phone. Local data stays safe on device.');
     });
 
-    el.copySortedChecklistBtn.addEventListener('click', copySortedChecklist);
+    on(el.copySortedChecklistBtn, 'click', copySortedChecklist);
 
     // Escape closes active modal
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
-      if (!el.scannerModal.classList.contains('hidden')) closeModal(el.scannerModal);
-      else if (!el.pasteModal.classList.contains('hidden')) closeModal(el.pasteModal);
-      else if (!el.finishTripModal.classList.contains('hidden')) closeModal(el.finishTripModal);
-      else if (!el.syncModal.classList.contains('hidden')) closeModal(el.syncModal);
+      if (el.scannerModal && !el.scannerModal.classList.contains('hidden')) closeModal(el.scannerModal);
+      else if (el.pasteModal && !el.pasteModal.classList.contains('hidden')) closeModal(el.pasteModal);
+      else if (el.finishTripModal && !el.finishTripModal.classList.contains('hidden')) closeModal(el.finishTripModal);
+      else if (el.syncModal && !el.syncModal.classList.contains('hidden')) closeModal(el.syncModal);
     });
 
-    // Re-acquire Wake Lock when returning to Shop Mode tab
+    // Re-acquire Wake Lock in Shop Mode & check for PWA updates on return
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && state.activeView === 'shop') {
-        requestWakeLock();
+      if (document.visibilityState === 'visible') {
+        if (state.activeView === 'shop') {
+          requestWakeLock();
+        }
+        if (swRegistration && typeof swRegistration.update === 'function') {
+          swRegistration.update().catch(function () {});
+        }
       }
     });
   }
 
   // ---------------------------------------------------------------------------
-  // 13. SERVICE WORKER REGISTRATION (SKIP_WAITING UPDATE TOAST)
+  // 14. BULLETPROOF PWA SERVICE WORKER REGISTRATION (ZERO STALE CACHE TRAP)
   // ---------------------------------------------------------------------------
 
   function registerServiceWorker() {
     if (!global.navigator || !('serviceWorker' in global.navigator)) return;
-    global.navigator.serviceWorker.register('./sw.js').then(function (reg) {
-      function promptReload(worker) {
-        showToast('New AisleLooper update ready', {
-          label: 'Reload',
-          onClick: function () {
-            worker.postMessage({ type: 'SKIP_WAITING' });
-          }
-        }, 0);
-      }
 
+    const hadController = Boolean(global.navigator.serviceWorker.controller);
+    let refreshing = false;
+
+    global.navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (refreshing || !hadController) return;
+      try {
+        const lastReload = Number(global.sessionStorage && global.sessionStorage.getItem('aislelooper_sw_reload_ts')) || 0;
+        if (Date.now() - lastReload < 10000) return;
+        if (global.sessionStorage) {
+          global.sessionStorage.setItem('aislelooper_sw_reload_ts', String(Date.now()));
+        }
+      } catch (e) {}
+      refreshing = true;
+      global.location.reload();
+    });
+
+    global.navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      swRegistration = reg;
       if (reg.waiting) {
-        promptReload(reg.waiting);
+        try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (e) {}
       }
       reg.addEventListener('updatefound', function () {
         const installing = reg.installing;
         if (!installing) return;
         installing.addEventListener('statechange', function () {
           if (installing.state === 'installed' && global.navigator.serviceWorker.controller) {
-            promptReload(installing);
+            try { installing.postMessage({ type: 'SKIP_WAITING' }); } catch (e) {}
           }
         });
-      });
-
-      let refreshing = false;
-      global.navigator.serviceWorker.addEventListener('controllerchange', function () {
-        if (refreshing) return;
-        refreshing = true;
-        global.location.reload();
       });
     }).catch(function () {});
   }
 
   // ---------------------------------------------------------------------------
-  // 14. BOOTSTRAP
+  // 15. BOOTSTRAP (SW REGISTRATION FIRST SO SELF-RECOVERY NEVER BREAKS)
   // ---------------------------------------------------------------------------
 
   function init() {
+    registerServiceWorker();
     cacheDom();
     loadStateFromStorage();
 
@@ -2973,7 +3759,6 @@
 
     setActiveView(state.activeView);
     renderSyncUi(Sync ? Sync.getStatus() : { paired: false, state: 'unpaired' });
-    registerServiceWorker();
   }
 
   if (typeof document !== 'undefined') {

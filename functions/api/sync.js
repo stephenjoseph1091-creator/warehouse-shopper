@@ -257,8 +257,36 @@ function sanitizeSection(raw) {
   return 'pantry';
 }
 
+const SECTION_COORD_BOUNDS = { minX: 4, maxX: 96, minY: 6, maxY: 88 };
+
+function clampCoord(val, min, max) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return null;
+  const clamped = Math.max(min, Math.min(max, n));
+  return Math.round(clamped * 10) / 10;
+}
+
+function sanitizeSectionCoords(raw) {
+  if (!isPlainObject(raw)) return null;
+  const out = {};
+  let count = 0;
+  for (let i = 0; i < DEFAULT_SECTION_ORDER.length; i++) {
+    const id = DEFAULT_SECTION_ORDER[i];
+    const pt = raw[id];
+    if (!isPlainObject(pt)) continue;
+    const x = clampCoord(pt.x, SECTION_COORD_BOUNDS.minX, SECTION_COORD_BOUNDS.maxX);
+    const y = clampCoord(pt.y, SECTION_COORD_BOUNDS.minY, SECTION_COORD_BOUNDS.maxY);
+    if (x !== null && y !== null) {
+      out[id] = { x, y };
+      count++;
+    }
+  }
+  return count > 0 ? out : null;
+}
+
 function sanitizeHousehold(raw) {
   const src = isPlainObject(raw) ? raw : {};
+  const sectionCoords = sanitizeSectionCoords(src.section_coords);
   return {
     household_id: typeof src.household_id === 'string' && src.household_id.trim()
       ? src.household_id.trim().slice(0, 64)
@@ -270,7 +298,9 @@ function sanitizeHousehold(raw) {
       ? src.warehouse_label.trim().slice(0, 80)
       : 'Costco Southlake (#669)',
     section_order: normalizeSectionOrder(src.section_order),
-    section_order_updated_at: toTimestamp(src.section_order_updated_at)
+    section_order_updated_at: toTimestamp(src.section_order_updated_at),
+    section_coords: sectionCoords,
+    section_coords_updated_at: toTimestamp(src.section_coords_updated_at)
   };
 }
 
@@ -349,6 +379,18 @@ function sanitizeDismissedRoutine(raw) {
   return out;
 }
 
+function sanitizeDismissedUpdatedAt(raw, dismissedRoutine) {
+  const out = {};
+  if (!isPlainObject(raw) || !isPlainObject(dismissedRoutine)) return out;
+  const keys = Object.keys(dismissedRoutine);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const ts = toTimestamp(raw[k]);
+    if (ts > 0) out[k] = ts;
+  }
+  return out;
+}
+
 function sanitizeTombstoneMap(raw, pruneCutoff) {
   const out = {};
   if (!isPlainObject(raw)) return out;
@@ -394,6 +436,8 @@ export function normalizeState(raw, opts) {
 
   const tripDates = sanitizeDateArray(src.trip_dates, MAX_TRIP_DATES);
   const dismissedRoutine = sanitizeDismissedRoutine(src.dismissed_routine);
+  const dismissedRoutineUpdatedAt = sanitizeDismissedUpdatedAt(src.dismissed_routine_updated_at, dismissedRoutine);
+  const dismissedRoutineClearedAt = sanitizeTombstoneMap(src.dismissed_routine_cleared_at, pruneCutoff);
   const deletedItemIds = sanitizeTombstoneMap(src.deleted_item_ids, pruneCutoff);
   const deletedSkuKeys = sanitizeTombstoneMap(src.deleted_sku_keys, pruneCutoff);
   const listEpoch = toTimestamp(src.list_epoch);
@@ -404,6 +448,8 @@ export function normalizeState(raw, opts) {
     active_list: activeList,
     trip_dates: tripDates,
     dismissed_routine: dismissedRoutine,
+    dismissed_routine_updated_at: dismissedRoutineUpdatedAt,
+    dismissed_routine_cleared_at: dismissedRoutineClearedAt,
     deleted_item_ids: deletedItemIds,
     deleted_sku_keys: deletedSkuKeys,
     list_epoch: listEpoch
@@ -482,17 +528,36 @@ export function mergeStates(localState, remoteState, opts) {
   const L = normalizeState(localState, { now });
   const R = normalizeState(remoteState, { now });
 
-  // 1. Merge household (LWW by section_order_updated_at)
+  // 1. Merge household (independent LWW for section_order & section_coords)
   const hhTsL = toTimestamp(L.household.section_order_updated_at);
   const hhTsR = toTimestamp(R.household.section_order_updated_at);
-  let mergedHousehold;
-  if (hhTsL > hhTsR) {
-    mergedHousehold = deepClone(L.household);
-  } else if (hhTsR > hhTsL) {
-    mergedHousehold = deepClone(R.household);
+  const orderWinner = hhTsL > hhTsR ? L.household : R.household;
+
+  const coordsTsL = toTimestamp(L.household.section_coords_updated_at);
+  const coordsTsR = toTimestamp(R.household.section_coords_updated_at);
+  let mergedSectionCoords;
+  let mergedSectionCoordsUpdatedAt;
+  if (coordsTsL > coordsTsR) {
+    mergedSectionCoords = L.household.section_coords ? deepClone(L.household.section_coords) : null;
+    mergedSectionCoordsUpdatedAt = coordsTsL;
+  } else if (coordsTsR > coordsTsL) {
+    mergedSectionCoords = R.household.section_coords ? deepClone(R.household.section_coords) : null;
+    mergedSectionCoordsUpdatedAt = coordsTsR;
   } else {
-    mergedHousehold = deepClone(R.household);
+    const chosenCoords = R.household.section_coords || L.household.section_coords || null;
+    mergedSectionCoords = chosenCoords ? deepClone(chosenCoords) : null;
+    mergedSectionCoordsUpdatedAt = coordsTsR;
   }
+
+  const mergedHousehold = {
+    household_id: orderWinner.household_id,
+    default_warehouse: orderWinner.default_warehouse,
+    warehouse_label: orderWinner.warehouse_label,
+    section_order: orderWinner.section_order.slice(),
+    section_order_updated_at: orderWinner.section_order_updated_at,
+    section_coords: mergedSectionCoords,
+    section_coords_updated_at: mergedSectionCoordsUpdatedAt
+  };
 
   // 2. Merge sku_catalog by sku_key + purchase_history_dates union + tombstones
   const mergedDeletedSkuKeys = {};
@@ -629,8 +694,24 @@ export function mergeStates(localState, remoteState, opts) {
   // 4. Merge trip_dates (sorted unique union)
   const mergedTripDates = sanitizeDateArray(L.trip_dates.concat(R.trip_dates), MAX_TRIP_DATES);
 
-  // 5. Merge dismissed_routine (latest YYYY-MM-DD per sku_key)
+  // 5. Merge dismissed_routine (LWW with un-dismiss tombstones so cleared items never resurrect)
+  const mergedDismissedClearedAt = {};
+  const clearedKeySet = new Set([
+    ...Object.keys(L.dismissed_routine_cleared_at),
+    ...Object.keys(R.dismissed_routine_cleared_at)
+  ]);
+  clearedKeySet.forEach((k) => {
+    const ts = Math.max(
+      toTimestamp(L.dismissed_routine_cleared_at[k]),
+      toTimestamp(R.dismissed_routine_cleared_at[k])
+    );
+    if (ts > 0 && ts >= pruneCutoff) {
+      mergedDismissedClearedAt[k] = ts;
+    }
+  });
+
   const mergedDismissedRoutine = {};
+  const mergedDismissedUpdatedAt = {};
   const dismissedKeys = new Set([
     ...Object.keys(L.dismissed_routine),
     ...Object.keys(R.dismissed_routine)
@@ -640,9 +721,30 @@ export function mergeStates(localState, remoteState, opts) {
     if (dismissedCount >= MAX_DISMISSED) return;
     const dL = L.dismissed_routine[k] || '';
     const dR = R.dismissed_routine[k] || '';
-    const latest = dL > dR ? dL : dR;
+    const tsL = toTimestamp(L.dismissed_routine_updated_at[k]);
+    const tsR = toTimestamp(R.dismissed_routine_updated_at[k]);
+    const effTs = Math.max(tsL, tsR);
+    const clearTs = toTimestamp(mergedDismissedClearedAt[k]);
+
+    if (clearTs > 0 && clearTs >= effTs) {
+      return;
+    }
+    if (clearTs > 0 && effTs > clearTs) {
+      delete mergedDismissedClearedAt[k];
+    }
+
+    let latest;
+    if (tsL > tsR && dL) {
+      latest = dL;
+    } else if (tsR > tsL && dR) {
+      latest = dR;
+    } else {
+      latest = dL > dR ? dL : dR;
+    }
+
     if (isValidIsoDate(latest)) {
       mergedDismissedRoutine[k] = latest;
+      if (effTs > 0) mergedDismissedUpdatedAt[k] = effTs;
       dismissedCount++;
     }
   });
@@ -653,6 +755,8 @@ export function mergeStates(localState, remoteState, opts) {
     active_list: mergedActiveList,
     trip_dates: mergedTripDates,
     dismissed_routine: mergedDismissedRoutine,
+    dismissed_routine_updated_at: mergedDismissedUpdatedAt,
+    dismissed_routine_cleared_at: mergedDismissedClearedAt,
     deleted_item_ids: mergedDeletedItemIds,
     deleted_sku_keys: mergedDeletedSkuKeys,
     list_epoch: listEpoch
@@ -708,6 +812,12 @@ function validatePutPayload(body) {
   }
   if (st.dismissed_routine !== undefined && !isPlainObject(st.dismissed_routine)) {
     return { ok: false, error: 'invalid_dismissed_routine' };
+  }
+  if (st.dismissed_routine_updated_at !== undefined && !isPlainObject(st.dismissed_routine_updated_at)) {
+    return { ok: false, error: 'invalid_dismissed_routine_updated_at' };
+  }
+  if (st.dismissed_routine_cleared_at !== undefined && !isPlainObject(st.dismissed_routine_cleared_at)) {
+    return { ok: false, error: 'invalid_dismissed_routine_cleared_at' };
   }
   if (st.deleted_item_ids !== undefined && !isPlainObject(st.deleted_item_ids)) {
     return { ok: false, error: 'invalid_deleted_item_ids' };

@@ -137,12 +137,187 @@
     return s.id;
   });
 
+  // Costco Southlake (#669) Architectural Blueprint Anchors & Default Pin Coordinates (%)
+  const SOUTHLAKE_ANCHORS = {
+    ENTRANCE: { x: 11.0, y: 92.5 },
+    CHECKOUT: { x: 45.6, y: 87.5 }
+  };
+
+  const DEFAULT_SECTION_COORDS = {
+    wine_beer:        { x: 15.0, y: 31.0 },
+    dry_produce:      { x: 33.0, y: 31.0 },
+    produce_cooler:   { x: 14.0, y: 10.0 },
+    bakery:           { x: 35.0, y: 9.0 },
+    meat_deli:        { x: 61.5, y: 9.0 },
+    open_fridge:      { x: 61.0, y: 28.0 },
+    dairy_cooler:     { x: 88.4, y: 13.5 },
+    frozen:           { x: 80.0, y: 49.0 },
+    pantry:           { x: 66.0, y: 60.0 },
+    snacks_beverages: { x: 51.0, y: 60.0 },
+    household:        { x: 92.0, y: 63.0 },
+    pharmacy_other:   { x: 33.0, y: 73.0 }
+  };
+
+  function clampCoord(val, min, max, fallback) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    const clamped = Math.max(min, Math.min(max, n));
+    return Number(clamped.toFixed(1));
+  }
+
+  /**
+   * Guarantees all 12 Costco sections have valid, clamped (x: 4..96, y: 6..88)
+   * blueprint coordinates, falling back to DEFAULT_SECTION_COORDS.
+   */
+  function normalizeSectionCoords(raw) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+    const out = {};
+    for (let i = 0; i < DEFAULT_SECTION_ORDER.length; i++) {
+      const id = DEFAULT_SECTION_ORDER[i];
+      const def = DEFAULT_SECTION_COORDS[id];
+      const pt = src && src[id] && typeof src[id] === 'object' ? src[id] : null;
+      out[id] = {
+        x: pt ? clampCoord(pt.x, 4, 96, def.x) : def.x,
+        y: pt ? clampCoord(pt.y, 6, 88, def.y) : def.y
+      };
+    }
+    return out;
+  }
+
+  /**
+   * Costco Southlake (#669) Architectural Floor Plan SVG (1000 x 688).
+   * Accepts an optional idPrefix so multiple simultaneous map instances
+   * (e.g. Map tab + Shop mini-map) never collide on SVG <pattern> IDs in Safari.
+   */
+  function getCostcoSouthlakeSvg(idPrefix) {
+    const pfx = String(idPrefix || 'sl').replace(/[^a-zA-Z0-9_-]/g, '') || 'sl';
+    const gridId = 'alConcreteGrid_' + pfx;
+    const hatchId = 'alCoolerHatch_' + pfx;
+
+    return (
+      '<svg viewBox="0 0 1000 688" preserveAspectRatio="xMidYMid meet" class="floorplan-svg" aria-hidden="true">' +
+        '<defs>' +
+          '<pattern id="' + gridId + '" width="40" height="40" patternUnits="userSpaceOnUse">' +
+            '<path d="M 40 0 L 0 0 0 40" fill="none" stroke="#E7E2D8" stroke-width="0.9" />' +
+          '</pattern>' +
+          '<pattern id="' + hatchId + '" width="10" height="10" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">' +
+            '<line x1="0" y1="0" x2="0" y2="10" stroke="#BAE6FD" stroke-width="1.6" />' +
+          '</pattern>' +
+        '</defs>' +
+        '<rect x="0" y="0" width="1000" height="688" fill="#FBF9F5" />' +
+        '<rect x="24" y="20" width="952" height="648" fill="url(#' + gridId + ')" />' +
+        '<rect x="24" y="20" width="952" height="648" rx="7" fill="none" stroke="#44403C" stroke-width="4.5" />' +
+        '<rect x="92" y="96" width="816" height="466" rx="16" fill="none" stroke="#EEF5FC" stroke-width="42" />' +
+
+        '<!-- NORTH BACK WALL -->' +
+        '<rect x="30" y="26" width="218" height="66" rx="5" fill="url(#' + hatchId + ')" stroke="#0284C7" stroke-width="1.8" stroke-dasharray="5 3" />' +
+        '<text x="139" y="52" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0C567D">PRODUCE COOLER</text>' +
+        '<text x="139" y="66" text-anchor="middle" font-size="7.4" font-weight="600" fill="#0284C7">Berries · Salads · Walk-in</text>' +
+
+        '<rect x="258" y="26" width="176" height="58" rx="5" fill="#FEF8EA" stroke="#D97706" stroke-width="1.5" />' +
+        '<text x="346" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#854D0E">BAKERY</text>' +
+        '<text x="346" y="64" text-anchor="middle" font-size="7.4" font-weight="600" fill="#B45309">Bagels · Croissants · Bread</text>' +
+
+        '<rect x="444" y="26" width="344" height="58" rx="5" fill="#FEF2EE" stroke="#D95D39" stroke-width="1.6" />' +
+        '<line x1="632" y1="34" x2="632" y2="76" stroke="#F8C9BA" stroke-width="1.2" stroke-dasharray="3 3" />' +
+        '<text x="616" y="50" text-anchor="middle" font-size="9.5" font-weight="800" fill="#9A3412">MEAT, SEAFOOD &amp; DELI</text>' +
+        '<text x="616" y="64" text-anchor="middle" font-size="7.4" font-weight="600" fill="#BA4827">Beef · Chicken · Rotisserie · Prepared Meals</text>' +
+
+        '<rect x="798" y="26" width="172" height="122" rx="5" fill="url(#' + hatchId + ')" stroke="#0284C7" stroke-width="1.8" stroke-dasharray="5 3" />' +
+        '<text x="884" y="76" text-anchor="middle" font-size="9.5" font-weight="800" fill="#0C567D">DAIRY COOLER</text>' +
+        '<text x="884" y="91" text-anchor="middle" font-size="7.4" font-weight="600" fill="#0284C7">Milk · Eggs · Heavy Cream</text>' +
+
+        '<!-- WEST SIDE (Interactive Wine & Beer + Orientation Landmarks) -->' +
+        '<rect x="76" y="128" width="146" height="156" rx="6" fill="#FAF5FF" stroke="#A855F7" stroke-width="1.4" />' +
+        '<text x="149" y="146" text-anchor="middle" font-size="9" font-weight="800" fill="#6B21A8">WINE &amp; BEER</text>' +
+        '<text x="149" y="159" text-anchor="middle" font-size="7.3" font-weight="600" fill="#7E22CE">Wine · Beer · Seltzers</text>' +
+
+        '<rect x="76" y="302" width="146" height="122" rx="6" fill="#F3F0EA" stroke="#C7C0B3" stroke-width="1.2" />' +
+        '<text x="149" y="366" text-anchor="middle" font-size="8.6" font-weight="800" fill="#57534E">ELECTRONICS &amp; TVs</text>' +
+
+        '<rect x="76" y="442" width="146" height="108" rx="6" fill="#F5F1E6" stroke="#D5CEC0" stroke-width="1.2" />' +
+        '<text x="149" y="499" text-anchor="middle" font-size="8.6" font-weight="800" fill="#57534E">SEASONAL &amp; HOME</text>' +
+
+        '<rect x="26" y="432" width="40" height="142" rx="4" fill="#EFECE4" stroke="#A8A29E" stroke-width="1.5" stroke-dasharray="4 2" />' +
+        '<text x="46" y="503" text-anchor="middle" font-size="8.3" font-weight="800" fill="#44403C" transform="rotate(-90 46 503)">TIRE CENTER</text>' +
+
+        '<!-- NORTH-CENTER -->' +
+        '<rect x="242" y="124" width="176" height="158" rx="6" fill="#EDF8F0" stroke="#22C55E" stroke-width="1.4" />' +
+        '<text x="330" y="142" text-anchor="middle" font-size="9" font-weight="800" fill="#14532D">DRY PRODUCE</text>' +
+        '<text x="330" y="155" text-anchor="middle" font-size="7.3" font-weight="600" fill="#15803D">Bananas · Potatoes · Fruit</text>' +
+
+        '<rect x="444" y="124" width="332" height="134" rx="6" fill="#EEF7FC" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="4 2" />' +
+        '<text x="610" y="142" text-anchor="middle" font-size="9" font-weight="800" fill="#0C567D">REFRIGERATED CASES</text>' +
+        '<text x="610" y="155" text-anchor="middle" font-size="7.3" font-weight="600" fill="#0284C7">Butter · Hummus · Tortillas · Pickles · Cheese</text>' +
+
+        '<!-- CENTER -->' +
+        '<rect x="242" y="302" width="176" height="128" rx="6" fill="#F3F0EA" stroke="#C7C0B3" stroke-width="1.2" />' +
+        '<text x="330" y="369" text-anchor="middle" font-size="8.6" font-weight="800" fill="#57534E">CLOTHING &amp; BOOKS</text>' +
+
+        '<rect x="242" y="446" width="176" height="104" rx="6" fill="#F0FDFA" stroke="#14B8A6" stroke-width="1.4" />' +
+        '<text x="330" y="468" text-anchor="middle" font-size="8.6" font-weight="800" fill="#115E59">HEALTH &amp; PHARMACY</text>' +
+        '<text x="330" y="481" text-anchor="middle" font-size="7.1" font-weight="600" fill="#0F766E">Vitamins · Care · Pet</text>' +
+
+        '<rect x="438" y="282" width="146" height="268" rx="6" fill="#FFF7F5" stroke="#FB923C" stroke-width="1.3" />' +
+        '<text x="511" y="301" text-anchor="middle" font-size="8.5" font-weight="800" fill="#9A3412">SNACKS &amp; BEV</text>' +
+        '<text x="511" y="314" text-anchor="middle" font-size="7.1" font-weight="600" fill="#C2410C">Poppi · Chips · Nuts</text>' +
+
+        '<rect x="596" y="282" width="132" height="268" rx="6" fill="#FEF8EA" stroke="#D97706" stroke-width="1.3" />' +
+        '<text x="662" y="301" text-anchor="middle" font-size="8.5" font-weight="800" fill="#854D0E">PANTRY &amp; DRY</text>' +
+        '<text x="662" y="314" text-anchor="middle" font-size="7.1" font-weight="600" fill="#B45309">Coffee · Oils · Pasta</text>' +
+
+        '<!-- EAST SIDE -->' +
+        '<rect x="742" y="264" width="120" height="196" rx="6" fill="#EEF7FC" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="4 2" />' +
+        '<text x="802" y="283" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0C567D">FROZEN AISLES</text>' +
+        '<text x="802" y="296" text-anchor="middle" font-size="7" font-weight="600" fill="#0284C7">Fruit · Meals</text>' +
+
+        '<rect x="874" y="162" width="96" height="162" rx="5" fill="#F0F9FF" stroke="#7DD3FC" stroke-width="1.2" />' +
+        '<text x="922" y="238" text-anchor="middle" font-size="8.2" font-weight="800" fill="#0369A1">WATER &amp; BEV</text>' +
+        '<text x="922" y="252" text-anchor="middle" font-size="6.9" font-weight="600" fill="#0284C7">Cases · Sodas</text>' +
+
+        '<rect x="874" y="336" width="96" height="214" rx="5" fill="#F1F5F9" stroke="#64748B" stroke-width="1.4" />' +
+        '<text x="922" y="362" text-anchor="middle" font-size="8.2" font-weight="800" fill="#334155">HOUSEHOLD</text>' +
+        '<text x="922" y="375" text-anchor="middle" font-size="6.9" font-weight="600" fill="#475569">TP · Towels</text>' +
+        '<text x="922" y="387" text-anchor="middle" font-size="6.9" font-weight="600" fill="#475569">Laundry</text>' +
+
+        '<rect x="742" y="476" width="120" height="74" rx="5" fill="#F3F0EA" stroke="#C7C0B3" stroke-width="1.2" />' +
+        '<text x="802" y="516" text-anchor="middle" font-size="8" font-weight="800" fill="#57534E">AUTO &amp; PETS</text>' +
+
+        '<!-- SOUTH FRONT END -->' +
+        '<rect x="44" y="638" width="132" height="32" rx="6" fill="#EDF8F0" stroke="#15803D" stroke-width="2" />' +
+        '<text x="110" y="658" text-anchor="middle" font-size="11" font-weight="800" fill="#14532D">ENTRANCE</text>' +
+        '<line x1="192" y1="572" x2="192" y2="666" stroke="#78716C" stroke-width="2.4" stroke-dasharray="5 3" />' +
+
+        '<rect x="206" y="580" width="104" height="50" rx="5" fill="#FEF2EE" stroke="#F8C9BA" stroke-width="1.6" />' +
+        '<text x="258" y="608" text-anchor="middle" font-size="8.3" font-weight="800" fill="#9A3412">SELF-CHECKOUT</text>' +
+
+        '<rect x="322" y="578" width="268" height="52" rx="6" fill="#EEF5FC" stroke="#0B559C" stroke-width="1.8" />' +
+        '<rect x="386" y="595" width="140" height="18" rx="4" fill="#0B559C" />' +
+        '<text x="456" y="608" text-anchor="middle" font-size="9.8" font-weight="800" fill="#FFFFFF">CHECKOUT LANES</text>' +
+
+        '<rect x="602" y="616" width="84" height="44" rx="4" fill="#FEF8EA" stroke="#F5D78E" stroke-width="1.4" />' +
+        '<text x="644" y="642" text-anchor="middle" font-size="7.8" font-weight="800" fill="#854D0E">FOOD COURT</text>' +
+
+        '<rect x="694" y="616" width="88" height="44" rx="4" fill="#F3F0EA" stroke="#C7C0B3" stroke-width="1.4" />' +
+        '<text x="738" y="642" text-anchor="middle" font-size="7.4" font-weight="800" fill="#44403C">MEMBERSHIP</text>' +
+
+        '<rect x="790" y="616" width="76" height="44" rx="4" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.4" />' +
+        '<text x="828" y="642" text-anchor="middle" font-size="7.4" font-weight="800" fill="#115E59">OPTICAL</text>' +
+
+        '<rect x="876" y="640" width="88" height="28" rx="5" fill="#FEF2EE" stroke="#D95D39" stroke-width="1.8" />' +
+        '<text x="920" y="658" text-anchor="middle" font-size="9.8" font-weight="800" fill="#9A3412">EXIT \u2192</text>' +
+      '</svg>'
+    );
+  }
+
   const DEFAULT_HOUSEHOLD = {
     household_id: 'southlake_home',
     default_warehouse: 'Southlake_TX',
     warehouse_label: 'Costco Southlake (#669)',
     section_order: DEFAULT_SECTION_ORDER.slice(),
-    section_order_updated_at: 0
+    section_order_updated_at: 0,
+    section_coords: normalizeSectionCoords(null),
+    section_coords_updated_at: 0
   };
 
   // ===========================================================================
@@ -1991,11 +2166,15 @@
     COSTCO_SECTIONS: COSTCO_SECTIONS,
     SECTION_MAP: SECTION_MAP,
     DEFAULT_SECTION_ORDER: DEFAULT_SECTION_ORDER,
+    SOUTHLAKE_ANCHORS: SOUTHLAKE_ANCHORS,
+    DEFAULT_SECTION_COORDS: DEFAULT_SECTION_COORDS,
     DEFAULT_HOUSEHOLD: DEFAULT_HOUSEHOLD,
     COSTCO_STAPLES: COSTCO_STAPLES,
     STARTER_ROUTINE_SKUS: STARTER_ROUTINE_SKUS,
     getSectionMeta: getSectionMeta,
     normalizeSectionOrder: normalizeSectionOrder,
+    normalizeSectionCoords: normalizeSectionCoords,
+    getCostcoSouthlakeSvg: getCostcoSouthlakeSvg,
     reorderSections: reorderSections,
     sortActiveListByLayout: sortActiveListByLayout,
     findStaple: findStaple

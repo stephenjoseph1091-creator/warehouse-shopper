@@ -278,19 +278,6 @@
   // 3. TEXT NORMALIZATION & SKU KEY HELPERS
   // ---------------------------------------------------------------------------
 
-  function normalizeText(str) {
-    if (typeof CS.normalizeKey === 'function') {
-      return CS.normalizeKey(str);
-    }
-    return String(str || '')
-      .toLowerCase()
-      .replace(/['\u2019]/g, '')
-      .replace(/\([^)]*\)/g, ' ')
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
   function normalizeSearchText(str) {
     return String(str || '')
       .toLowerCase()
@@ -363,6 +350,7 @@
     const bySkuKey = Object.create(null);
     const byBarcode = Object.create(null);
     const byNormName = Object.create(null);
+    const bySingName = Object.create(null);
 
     for (let i = 0; i < nextCatalog.length; i++) {
       const s = nextCatalog[i];
@@ -371,6 +359,8 @@
       if (s.barcode) byBarcode[String(s.barcode).trim()] = i;
       const nn = normalizeSearchText(s.display_name);
       if (nn && byNormName[nn] === undefined) byNormName[nn] = i;
+      const sn = singularizePhrase(nn);
+      if (sn && bySingName[sn] === undefined) bySingName[sn] = i;
     }
 
     let createdCount = 0;
@@ -403,14 +393,17 @@
       );
 
       const normName = normalizeSearchText(rawDisplayName);
+      const singName = singularizePhrase(normName);
       let existingIdx = -1;
 
       if (rawSkuKey && bySkuKey[rawSkuKey] !== undefined) {
         existingIdx = bySkuKey[rawSkuKey];
       } else if (barcode && byBarcode[barcode] !== undefined) {
         existingIdx = byBarcode[barcode];
-      } else if (!rawSkuKey && normName && byNormName[normName] !== undefined) {
+      } else if (normName && byNormName[normName] !== undefined) {
         existingIdx = byNormName[normName];
+      } else if (singName && bySingName[singName] !== undefined) {
+        existingIdx = bySingName[singName];
       }
 
       if (existingIdx >= 0) {
@@ -456,6 +449,7 @@
         bySkuKey[finalKey] = newIdx;
         if (barcode) byBarcode[barcode] = newIdx;
         if (normName && byNormName[normName] === undefined) byNormName[normName] = newIdx;
+        if (singName && bySingName[singName] === undefined) bySingName[singName] = newIdx;
         createdIdxSet[newIdx] = true;
         createdCount++;
       }

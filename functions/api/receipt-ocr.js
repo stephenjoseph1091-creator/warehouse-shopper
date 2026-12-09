@@ -149,7 +149,16 @@ function isAuthorized(request, env) {
 function sanitizeDate(str) {
   if (typeof str !== 'string') return null;
   const trimmed = str.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const y = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  const d = parseInt(match[3], 10);
+  if (y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
+    return null;
+  }
   return trimmed;
 }
 
@@ -226,14 +235,19 @@ async function callGeminiVision(apiKey, imageBase64, mimeType) {
     });
 
     if (resp.ok) {
-      const data = await resp.json();
+      const data = await resp.json().catch(() => null);
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) {
         lastErr = { status: 502, message: 'Empty Gemini response' };
         continue;
       }
-      const parsed = JSON.parse(text);
-      return { model, result: sanitizeParsedReceipt(parsed) };
+      try {
+        const parsed = JSON.parse(text);
+        return { model, result: sanitizeParsedReceipt(parsed) };
+      } catch (_) {
+        lastErr = { status: 502, message: 'Malformed Gemini JSON response' };
+        continue;
+      }
     }
 
     const errText = await resp.text().catch(() => '');
@@ -277,7 +291,10 @@ export async function onRequestPost({ request, env }) {
   }
 
   if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
-    return jsonResponse(request, { error: 'payload_too_large' }, 413);
+    return jsonResponse(request, {
+      error: 'payload_too_large',
+      message: 'Receipt photo is too large (max 5 MB) — try a slightly further or lower-resolution photo.',
+    }, 413);
   }
 
   let body;
