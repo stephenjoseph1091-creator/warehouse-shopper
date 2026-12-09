@@ -3,7 +3,7 @@
 // Cache-First + Stale-While-Revalidate for static shell; NEVER caches /api/
 // =============================================================================
 
-const CACHE_NAME = 'aislelooper-v5';
+const CACHE_NAME = 'aislelooper-v6';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const PRECACHE_URLS = [
   './layout.js',
   './habits.js',
   './ingestion.js',
+  './barcode.js',
   './sync.js',
   './app.js',
   './manifest.json',

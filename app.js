@@ -331,7 +331,8 @@
       'receiptTextFallback', 'receiptTextarea',
       'loadSampleReceiptBtn', 'parseReceiptBtn', 'receiptDateInput', 'receiptBackToInputBtn',
       'receiptMatchedSummary', 'receiptLearnWrap', 'receiptLearnTitle', 'receiptLearnList', 'saveReceiptBtn',
-      'startCameraScanBtn', 'stopCameraScanBtn', 'barcodeVideo', 'barcodeCameraStatus',
+      'startCameraScanBtn', 'stopCameraScanBtn', 'barcodePhotoInput',
+      'barcodeViewport', 'barcodeVideo', 'barcodeCameraStatus',
       'manualBarcodeForm', 'manualBarcodeInput', 'barcodeResultWrap',
       'pasteModal', 'closePasteModalBtn', 'pasteModalClipboardBtn', 'pasteModalFileInput',
       'pasteModalTextarea', 'pasteModalAppendBtn', 'pasteModalReplaceBtn',
@@ -1838,12 +1839,17 @@
     showToast('🧾 Logged ' + entriesToRecord.length + ' items (' + res.createdCount + ' newly learned · ' + res.updatedCount + ' updated)');
   }
 
-  // --- Barcode Scanner (Camera + Manual + Learn-Once Lock-In) ---
+  // --- Barcode Scanner (iOS Safari Native-Free Live Camera + Photo + Manual) ---
+  let barcodeScannerInst = null;
+
   function stopBarcodeCamera() {
     cameraScanActive = false;
     if (cameraScanTimer) {
       clearTimeout(cameraScanTimer);
       cameraScanTimer = null;
+    }
+    if (barcodeScannerInst) {
+      try { barcodeScannerInst.stop(); } catch (e) {}
     }
     if (cameraStream) {
       try {
@@ -1853,63 +1859,63 @@
     }
     if (el.barcodeVideo) {
       el.barcodeVideo.srcObject = null;
-      el.barcodeVideo.classList.add('hidden');
     }
+    if (el.barcodeViewport) el.barcodeViewport.classList.add('hidden');
     if (el.startCameraScanBtn) el.startCameraScanBtn.classList.remove('hidden');
     if (el.stopCameraScanBtn) el.stopCameraScanBtn.classList.add('hidden');
   }
 
   async function startBarcodeCamera() {
-    if (!global.navigator || !global.navigator.mediaDevices || !global.navigator.mediaDevices.getUserMedia) {
-      el.barcodeCameraStatus.textContent = 'Camera access is unavailable on this browser — type the barcode or Costco item # below.';
+    const Barcode = CS.Barcode;
+    if (!Barcode || typeof Barcode.createCameraScanner !== 'function') {
+      el.barcodeCameraStatus.textContent = 'Barcode decoder unavailable — type the barcode or Costco item # below.';
       return;
     }
 
-    const hasDetector = typeof global.BarcodeDetector === 'function';
-    try {
-      el.barcodeCameraStatus.textContent = 'Requesting rear camera (100% on-device)...';
-      cameraStream = await global.navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false
-      });
-      el.barcodeVideo.srcObject = cameraStream;
-      el.barcodeVideo.classList.remove('hidden');
-      await el.barcodeVideo.play();
-      el.startCameraScanBtn.classList.add('hidden');
-      el.stopCameraScanBtn.classList.remove('hidden');
+    stopBarcodeCamera();
+    if (el.barcodeViewport) el.barcodeViewport.classList.remove('hidden');
+    if (el.startCameraScanBtn) el.startCameraScanBtn.classList.add('hidden');
+    if (el.stopCameraScanBtn) el.stopCameraScanBtn.classList.remove('hidden');
 
-      if (!hasDetector) {
-        el.barcodeCameraStatus.textContent = 'Live camera active. Your browser lacks native BarcodeDetector — read the digits off the package and enter below.';
-        return;
+    barcodeScannerInst = Barcode.createCameraScanner({
+      videoEl: el.barcodeVideo,
+      onStatus: function (msg) {
+        if (el.barcodeCameraStatus) el.barcodeCameraStatus.textContent = msg;
+      },
+      onError: function (msg) {
+        stopBarcodeCamera();
+        if (el.barcodeCameraStatus) el.barcodeCameraStatus.textContent = msg;
+      },
+      onDetected: function (hit) {
+        const val = hit && hit.code ? hit.code : '';
+        stopBarcodeCamera();
+        if (!val) return;
+        el.manualBarcodeInput.value = val;
+        el.barcodeCameraStatus.textContent = '✓ Scanned barcode: ' + val;
+        showToast('📷 Scanned ' + val);
+        runBarcodeLookup(val);
       }
+    });
 
-      el.barcodeCameraStatus.textContent = 'Point at any Costco UPC or meat variable-weight barcode...';
-      const detector = new global.BarcodeDetector({
-        formats: ['upc_a', 'upc_e', 'ean_13', 'ean_8', 'code_128', 'code_39']
-      });
-      cameraScanActive = true;
+    cameraScanActive = true;
+    await barcodeScannerInst.start();
+  }
 
-      const scanTick = async function () {
-        if (!cameraScanActive || !el.barcodeVideo) return;
-        try {
-          const codes = await detector.detect(el.barcodeVideo);
-          if (codes && codes.length > 0 && codes[0].rawValue) {
-            const val = codes[0].rawValue;
-            stopBarcodeCamera();
-            el.manualBarcodeInput.value = val;
-            el.barcodeCameraStatus.textContent = 'Scanned barcode: ' + val;
-            runBarcodeLookup(val);
-            return;
-          }
-        } catch (e) {}
-        if (cameraScanActive) {
-          cameraScanTimer = setTimeout(scanTick, 280);
-        }
-      };
-      cameraScanTimer = setTimeout(scanTick, 250);
-    } catch (err) {
-      stopBarcodeCamera();
-      el.barcodeCameraStatus.textContent = 'Camera permission denied or unavailable — enter the barcode or Costco item # manually below.';
+  async function handleBarcodePhotoFile(file) {
+    if (!file) return;
+    const Barcode = CS.Barcode;
+    if (!Barcode || typeof Barcode.decodeImageFile !== 'function') return;
+    stopBarcodeCamera();
+    el.barcodeCameraStatus.textContent = 'Reading barcode from photo (100% on-device)…';
+    const hit = await Barcode.decodeImageFile(file);
+    if (hit && hit.code) {
+      el.manualBarcodeInput.value = hit.code;
+      el.barcodeCameraStatus.textContent = '✓ Read barcode from photo: ' + hit.code;
+      showToast('📷 Read barcode ' + hit.code);
+      runBarcodeLookup(hit.code);
+    } else {
+      el.barcodeCameraStatus.textContent = 'Could not read a sharp UPC/EAN barcode in that photo — try getting closer in good light, or type the digits below.';
+      showToast('Could not detect barcode in photo — try closer & sharper.');
     }
   }
 
@@ -2690,6 +2696,11 @@
     // Barcode Tab events
     el.startCameraScanBtn.addEventListener('click', startBarcodeCamera);
     el.stopCameraScanBtn.addEventListener('click', stopBarcodeCamera);
+    el.barcodePhotoInput.addEventListener('change', function () {
+      const file = el.barcodePhotoInput.files && el.barcodePhotoInput.files[0];
+      el.barcodePhotoInput.value = '';
+      if (file) handleBarcodePhotoFile(file);
+    });
 
     el.manualBarcodeForm.addEventListener('submit', function (e) {
       e.preventDefault();

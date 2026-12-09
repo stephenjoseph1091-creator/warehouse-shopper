@@ -473,15 +473,25 @@
         <div id="scannerBarcodePanel" class="scanner-panel hidden">
           <div class="camera-box">
             <div class="camera-controls-row">
-              <button id="startCameraScanBtn" type="button" class="btn btn-secondary btn-sm">
+              <button id="startCameraScanBtn" type="button" class="btn btn-ink btn-sm">
                 <span aria-hidden="true">📷</span>
-                <span>Start Camera Scanner</span>
+                <span>Start Live Scanner</span>
               </button>
               <button id="stopCameraScanBtn" type="button" class="btn btn-secondary btn-sm hidden">Stop Camera</button>
+              <label class="btn btn-secondary btn-sm">
+                <span aria-hidden="true">📸</span>
+                <span>Snap Barcode</span>
+                <input id="barcodePhotoInput" type="file" accept="image/*" class="hidden" />
+              </label>
             </div>
-            <video id="barcodeVideo" class="barcode-video hidden" playsinline muted></video>
+            <div id="barcodeViewport" class="barcode-viewport hidden">
+              <video id="barcodeVideo" class="barcode-video" playsinline autoplay muted></video>
+              <div class="barcode-reticle" aria-hidden="true">
+                <div class="barcode-laser"></div>
+              </div>
+            </div>
             <p id="barcodeCameraStatus" class="camera-status-text">
-              Scan a UPC / variable-weight meat barcode with your camera, or type the barcode / Costco item # below.
+              Scan any UPC, EAN, or Costco variable-weight meat barcode directly in Safari (works offline), snap a barcode photo, or enter digits below.
             </p>
           </div>
 
@@ -719,6 +729,7 @@
   <script src="./layout.js"></script>
   <script src="./habits.js"></script>
   <script src="./ingestion.js"></script>
+  <script src="./barcode.js"></script>
   <script src="./sync.js"></script>
   <script src="./app.js"></script>
 </body>
