@@ -383,7 +383,7 @@
         <!-- Privacy Assurance Banner -->
         <div class="privacy-banner" role="note">
           <span aria-hidden="true">🔒</span>
-          <span><strong>100% On-Device</strong> &mdash; receipts &amp; camera stay strictly on your iPhone.</span>
+          <span><strong>Private &amp; Ephemeral</strong> &mdash; receipt photos are read in memory and never stored.</span>
         </div>
 
         <!-- Scanner Mode Segmented Switch -->
@@ -394,39 +394,51 @@
 
         <!-- TAB A: RECEIPT SCANNER & LEARN-ONCE CACHE -->
         <div id="scannerReceiptPanel" class="scanner-panel">
-          <!-- Step 1: Receipt Input -->
+          <!-- Step 1: 1-Tap Receipt Photo Capture (Primary) + Offline Text Fallback -->
           <div id="receiptInputStep" class="scanner-step">
-            <div class="modal-paste-bar">
-              <button id="pasteReceiptClipboardBtn" type="button" class="clipboard-btn">
-                <span aria-hidden="true">📋</span>
-                <span>Paste Receipt Text</span>
-              </button>
-              <label class="btn btn-secondary btn-sm">
-                <span aria-hidden="true">📸</span>
-                <span>Receipt Photo</span>
-                <input id="receiptPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
-              </label>
-            </div>
+            <label id="receiptSnapHeroLabel" class="receipt-snap-hero">
+              <span class="receipt-snap-icon" aria-hidden="true">📸</span>
+              <span class="receipt-snap-copy">
+                <strong>Snap or Choose Costco Receipt</strong>
+                <span>1-tap AI Vision extracts every item, price &amp; date automatically</span>
+              </span>
+              <input id="receiptPhotoInput" type="file" accept="image/*" class="hidden" />
+            </label>
 
-            <!-- Local-Only Photo Preview + iOS Live Text Tip -->
+            <!-- Photo Preview & Live AI Scan Status -->
             <div id="receiptPhotoPreviewWrap" class="photo-preview-card hidden">
-              <img id="receiptPhotoPreviewImg" class="photo-preview-img" alt="Local receipt preview" />
-              <div class="photo-preview-tip">
-                <strong>On-Device iOS Live Text Tip:</strong> Open this photo in iPhone Photos, tap the Live Text icon to copy all text, then tap <strong>Paste Receipt Text</strong> above. Your image never leaves your phone.
+              <img id="receiptPhotoPreviewImg" class="photo-preview-img" alt="Receipt photo preview" />
+              <div id="receiptScanStatusWrap" class="photo-preview-tip">
+                <strong id="receiptScanStatusTitle">Reading Costco receipt...</strong>
+                <span id="receiptScanStatusSub">Extracting item numbers, prices, and Southlake sections</span>
               </div>
             </div>
 
-            <textarea
-              id="receiptTextarea"
-              rows="7"
-              class="import-textarea receipt-mono-input"
-              placeholder="Paste Costco digital receipt or iPhone Live Text here...&#10;&#10;Example:&#10;03/15/2026&#10;E 1142843 KS ORG BTR 4LB 13.99&#10;E 1294851 GRILLOS PKLS 6.99&#10;E 204918200248 ORG CHKN BRST 2.48 LB 24.87"
-            ></textarea>
+            <!-- Collapsible Offline / Digital Receipt Text Fallback -->
+            <details id="receiptTextFallback" class="receipt-fallback-details">
+              <summary class="receipt-fallback-summary">Or paste receipt text (digital receipt / offline)</summary>
+              <div class="receipt-fallback-body">
+                <div class="modal-paste-bar">
+                  <button id="pasteReceiptClipboardBtn" type="button" class="clipboard-btn">
+                    <span aria-hidden="true">📋</span>
+                    <span>Paste Receipt Text</span>
+                  </button>
+                  <button id="loadSampleReceiptBtn" type="button" class="quiet-link-btn">Try sample receipt</button>
+                </div>
 
-            <div class="scanner-input-footer">
-              <button id="loadSampleReceiptBtn" type="button" class="quiet-link-btn">Try sample Southlake receipt</button>
-              <button id="parseReceiptBtn" type="button" class="btn btn-ink">Parse Receipt →</button>
-            </div>
+                <textarea
+                  id="receiptTextarea"
+                  rows="6"
+                  class="import-textarea receipt-mono-input"
+                  placeholder="Paste Costco digital receipt or Live Text here...&#10;&#10;Example:&#10;12/08/2026&#10;E 1142843 KS ORG BTR 4LB 13.99&#10;E 1294851 GRILLOS PKLS 6.99"
+                ></textarea>
+
+                <div class="scanner-input-footer">
+                  <span></span>
+                  <button id="parseReceiptBtn" type="button" class="btn btn-ink">Parse Pasted Text →</button>
+                </div>
+              </div>
+            </details>
           </div>
 
           <!-- Step 2: Parsed Receipt & Learn-Once Review -->

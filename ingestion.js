@@ -1221,10 +1221,15 @@
       } else {
         const displayName = entry.clean_name || entry.display_name || expandCostcoShorthand(entry.raw_name);
         const stapleHit = lookupStaples(displayName, staples);
-        const suggestedSection = stapleHit ? toValidSection(stapleHit.entry.section) : 'pantry';
+        const aiSectionHint = entry.section_hint && VALID_SECTIONS.indexOf(entry.section_hint) !== -1
+          ? entry.section_hint
+          : null;
+        const suggestedSection = stapleHit
+          ? toValidSection(stapleHit.entry.section)
+          : (aiSectionHint || 'pantry');
         const confidence = stapleHit
           ? (stapleHit.matchedVia === 'exact' ? 'high' : 'medium')
-          : 'low';
+          : (aiSectionHint ? 'medium' : 'low');
         const brandSpecific = Boolean(
           (stapleHit && stapleHit.entry.brand_specific) ||
           hasKnownSpecificBrand(displayName)
@@ -1253,14 +1258,60 @@
   }
 
   /**
+   * Re-stitches multi-line split iOS Live Text receipt columns:
+   * e.g., standalone code line "E 1142843" + name line "KS ORG BUTTER" + price line "13.99 A"
+   * into a single parseable receipt line before running `parseReceiptLine`.
+   */
+  function stitchSplitReceiptLines(rawLines) {
+    const out = [];
+    const codeOnlyRe = /^(?:[EA*]\s+)?(\d{4,13})$/i;
+    const priceOnlyRe = /^\$?\d{1,4}\.\d{2}(?:\s*[A-Za-z*-])?$/;
+    const hasPriceRe = /\$?\d{1,4}\.\d{2}(?:\s*[A-Za-z*-])?\s*$/;
+
+    let pendingCode = null;
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = String(rawLines[i] || '').trim();
+      if (!line) continue;
+
+      // Standalone item number line (common in iOS Photos Live Text)
+      if (codeOnlyRe.test(line)) {
+        pendingCode = line;
+        continue;
+      }
+
+      // Standalone price line following an item name without price
+      if (priceOnlyRe.test(line)) {
+        if (out.length > 0 && !hasPriceRe.test(out[out.length - 1])) {
+          out[out.length - 1] = out[out.length - 1] + ' ' + line;
+        }
+        pendingCode = null;
+        continue;
+      }
+
+      if (pendingCode) {
+        // Attach pending code if this line has letters and doesn't already start with a code
+        if (/[a-zA-Z]{2,}/.test(line) && !/^(?:[EA*]\s+)?\d{4,13}\b/.test(line) && !isReceiptNoiseLine(line)) {
+          out.push(pendingCode + ' ' + line);
+          pendingCode = null;
+          continue;
+        }
+        pendingCode = null;
+      }
+
+      out.push(line);
+    }
+    return out;
+  }
+
+  /**
    * Parses raw Costco thermal receipt text, extracts receipt date, filters noise,
-   * normalizes variable-weight barcodes/weights, expands Costco shorthand,
-   * and splits into `matched` (catalog hit) and `needsLearn` (unseen SKUs).
+   * re-stitches split iOS Live Text columns, normalizes variable-weight barcodes/weights,
+   * expands Costco shorthand, and splits into `matched` (catalog hit) and `needsLearn`.
    */
   function parseCostcoReceipt(rawText, skuCatalog, staplesArg, opts) {
     const now = opts && opts.now ? opts.now : undefined;
     const purchaseDate = extractReceiptDate(rawText, now);
-    const lines = String(rawText || '').split(/\r?\n/);
+    const lines = stitchSplitReceiptLines(String(rawText || '').split(/\r?\n/));
 
     const entries = [];
     const indexBySkuKey = new Map();
@@ -1299,6 +1350,81 @@
       matched: split.matched,
       needsLearn: split.needsLearn,
       ignoredLines: ignoredLines,
+      totalParsed: entries.length
+    };
+  }
+
+  /**
+   * Bridges structured JSON from /api/receipt-ocr (Gemini 2.5 Flash Vision)
+   * through Variable-Weight Normalization and the Learn-Once SKU Cache.
+   */
+  function matchStructuredReceipt(ocrData, skuCatalog, staplesArg, opts) {
+    const now = opts && opts.now ? opts.now : undefined;
+    const data = ocrData && typeof ocrData === 'object' ? ocrData : {};
+    const purchaseDate = (typeof data.purchase_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.purchase_date))
+      ? data.purchase_date
+      : formatLocalToday(now);
+
+    const rawItems = Array.isArray(data.items) ? data.items : [];
+    const entries = [];
+    const indexBySkuKey = new Map();
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const it = rawItems[i];
+      if (!it || typeof it !== 'object') continue;
+      const rawName = String(it.raw_name || it.display_name || '').trim();
+      const rawDisplay = String(it.display_name || '').trim();
+      if (!rawDisplay && !rawName) continue;
+
+      const rawCode = String(it.item_number || '').replace(/\D/g, '');
+      const vw = normalizeVariableWeight(rawCode, rawDisplay || rawName);
+      const isVW = Boolean(it.is_variable_weight || vw.isVariableWeight);
+      const cleanName = rawDisplay || expandCostcoShorthand(vw.clean_text || rawName);
+      if (!cleanName) continue;
+
+      let skuKey = vw.sku_key || makeNameFallbackSkuKey(cleanName);
+      if (isVW && rawCode && !skuKey.startsWith('vw:')) {
+        skuKey = rawCode.length >= 10 && rawCode[0] === '2'
+          ? 'vw:' + rawCode.slice(0, 6)
+          : rawCode;
+      }
+
+      const price = it.price !== null && it.price !== undefined && !isNaN(Number(it.price)) && Number(it.price) >= 0
+        ? Number(Number(it.price).toFixed(2))
+        : null;
+      const qty = Math.max(1, Math.min(99, parseInt(it.quantity, 10) || 1));
+      const sectionHint = VALID_SECTIONS.indexOf(it.section_hint) !== -1 ? it.section_hint : null;
+
+      if (skuKey && indexBySkuKey.has(skuKey)) {
+        const existing = entries[indexBySkuKey.get(skuKey)];
+        existing.qty = Math.min(99, (existing.qty || 1) + qty);
+        if (price !== null && existing.price === null) existing.price = price;
+      } else {
+        const entry = {
+          sku_key: skuKey,
+          barcode: rawCode.length >= 8 ? rawCode : null,
+          raw_code: rawCode,
+          raw_name: rawName || cleanName,
+          clean_name: cleanName,
+          price: price,
+          qty: qty,
+          is_variable_weight: isVW,
+          section_hint: sectionHint
+        };
+        if (skuKey) indexBySkuKey.set(skuKey, entries.length);
+        entries.push(entry);
+      }
+    }
+
+    const split = matchAgainstCatalog(entries, skuCatalog, staplesArg);
+
+    return {
+      purchase_date: purchaseDate,
+      warehouse: data.warehouse || null,
+      entries: entries,
+      matched: split.matched,
+      needsLearn: split.needsLearn,
+      ignoredLines: 0,
       totalParsed: entries.length
     };
   }
@@ -1777,6 +1903,7 @@
     isReceiptNoiseLine: isReceiptNoiseLine,
     lookupStaples: lookupStaples,
     matchAgainstCatalog: matchAgainstCatalog,
+    matchStructuredReceipt: matchStructuredReceipt,
     parseCostcoReceipt: parseCostcoReceipt,
     parseFreeTextLine: parseFreeTextLine,
     parseFreeTextList: parseFreeTextList

@@ -326,7 +326,9 @@
       'scannerModal', 'closeScannerModalBtn', 'scannerTabReceipt', 'scannerTabBarcode',
       'scannerReceiptPanel', 'scannerBarcodePanel',
       'receiptInputStep', 'receiptResultsStep', 'pasteReceiptClipboardBtn', 'receiptPhotoInput',
-      'receiptPhotoPreviewWrap', 'receiptPhotoPreviewImg', 'receiptTextarea',
+      'receiptSnapHeroLabel', 'receiptPhotoPreviewWrap', 'receiptPhotoPreviewImg',
+      'receiptScanStatusWrap', 'receiptScanStatusTitle', 'receiptScanStatusSub',
+      'receiptTextFallback', 'receiptTextarea',
       'loadSampleReceiptBtn', 'parseReceiptBtn', 'receiptDateInput', 'receiptBackToInputBtn',
       'receiptMatchedSummary', 'receiptLearnWrap', 'receiptLearnTitle', 'receiptLearnList', 'saveReceiptBtn',
       'startCameraScanBtn', 'stopCameraScanBtn', 'barcodeVideo', 'barcodeCameraStatus',
@@ -1508,17 +1510,10 @@
   }
 
   // --- Receipt Ingestion & Learn-Once Cache ---
-  function parseReceiptInputAndShowReview() {
-    const rawText = String(el.receiptTextarea.value || '').trim();
-    if (!rawText) {
-      showToast('Paste Costco receipt text first.');
-      return;
-    }
-
-    const parsed = Ingestion.parseCostcoReceipt(rawText, state.sku_catalog, Layout.COSTCO_STAPLES);
-    if (parsed.totalParsed === 0) {
-      showToast('No Costco item lines detected — check your pasted receipt text.');
-      return;
+  function loadParsedReceiptIntoReview(parsed, sourceToast) {
+    if (!parsed || parsed.totalParsed === 0) {
+      showToast('No Costco item lines detected — try a clearer photo or paste receipt text.');
+      return false;
     }
 
     parsedReceiptState = {
@@ -1544,6 +1539,181 @@
     renderReceiptReviewStep();
     el.receiptInputStep.classList.add('hidden');
     el.receiptResultsStep.classList.remove('hidden');
+    if (sourceToast) showToast(sourceToast);
+    return true;
+  }
+
+  function parseReceiptInputAndShowReview() {
+    const rawText = String(el.receiptTextarea.value || '').trim();
+    if (!rawText) {
+      showToast('Paste Costco receipt text first.');
+      return;
+    }
+
+    const parsed = Ingestion.parseCostcoReceipt(rawText, state.sku_catalog, Layout.COSTCO_STAPLES);
+    loadParsedReceiptIntoReview(parsed, null);
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(new Error('read_failed')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function compressReceiptImage(file) {
+    // Resize large iPhone photos (12MP-48MP) down to max 1600px JPEG (~200KB) for fast, crisp Vision OCR
+    const dataUrl = await readFileAsDataUrl(file);
+    if (typeof Image === 'undefined' || typeof document === 'undefined' || !document.createElement) {
+      const idx = dataUrl.indexOf(',');
+      return {
+        imageBase64: idx !== -1 ? dataUrl.slice(idx + 1) : dataUrl,
+        mimeType: file.type || 'image/jpeg'
+      };
+    }
+
+    try {
+      const img = await new Promise(function (resolve, reject) {
+        const image = new Image();
+        image.onload = function () { resolve(image); };
+        image.onerror = function () { reject(new Error('decode_failed')); };
+        image.src = dataUrl;
+      });
+
+      const maxDim = 1600;
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const jpegUrl = canvas.toDataURL('image/jpeg', 0.84);
+      const comma = jpegUrl.indexOf(',');
+      return {
+        imageBase64: comma !== -1 ? jpegUrl.slice(comma + 1) : jpegUrl,
+        mimeType: 'image/jpeg'
+      };
+    } catch (e) {
+      // Fallback to original file data URL (e.g., HEIC if browser couldn't canvas-decode)
+      const comma = dataUrl.indexOf(',');
+      return {
+        imageBase64: comma !== -1 ? dataUrl.slice(comma + 1) : dataUrl,
+        mimeType: file.type || 'image/jpeg'
+      };
+    }
+  }
+
+  function setReceiptScanStatus(mode, title, sub) {
+    el.receiptPhotoPreviewWrap.classList.remove('hidden');
+    el.receiptPhotoPreviewWrap.classList.toggle('is-scanning', mode === 'scanning');
+    el.receiptPhotoPreviewWrap.classList.toggle('is-error', mode === 'error');
+    el.receiptScanStatusTitle.textContent = title;
+    el.receiptScanStatusSub.textContent = sub;
+  }
+
+  async function scanReceiptPhotoWithAI(file) {
+    if (!file) return;
+
+    if (receiptPhotoObjectUrl) {
+      try { URL.revokeObjectURL(receiptPhotoObjectUrl); } catch (e) {}
+    }
+    try {
+      receiptPhotoObjectUrl = URL.createObjectURL(file);
+      el.receiptPhotoPreviewImg.src = receiptPhotoObjectUrl;
+    } catch (e) {}
+
+    let syncKey = '';
+    try {
+      syncKey = String(localStorage.getItem(Layout.STORAGE_KEYS.SYNC_KEY) || '').trim();
+    } catch (e) {}
+
+    if (!syncKey) {
+      setReceiptScanStatus(
+        'error',
+        'Pair your phone first to use AI Photo Scan',
+        'Tap Pair Phone in the top bar and enter your Family Sync Key, or use the text fallback below.'
+      );
+      showToast('Pair your phone with your Family Sync Key to unlock AI Photo Scan.');
+      return;
+    }
+
+    if (global.navigator && global.navigator.onLine === false) {
+      setReceiptScanStatus(
+        'error',
+        'You appear offline',
+        'AI Photo Scan needs signal — try again outside the warehouse or paste text below.'
+      );
+      return;
+    }
+
+    el.receiptSnapHeroLabel.classList.add('is-busy');
+    setReceiptScanStatus(
+      'scanning',
+      'Reading Costco receipt with AI Vision…',
+      'Extracting item numbers, net prices & Southlake sections'
+    );
+
+    try {
+      const compressed = await compressReceiptImage(file);
+      const resp = await fetch('/api/receipt-ocr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + syncKey
+        },
+        body: JSON.stringify(compressed)
+      });
+
+      const data = await resp.json().catch(function () { return {}; });
+
+      if (!resp.ok) {
+        if (resp.status === 401) {
+          setReceiptScanStatus('error', 'Sync key not authorized', 'Check your Family Sync Key under Pair Phone.');
+        } else if (resp.status === 503 && data.error === 'ocr_not_configured') {
+          setReceiptScanStatus('error', 'AI OCR key not added yet', 'Add GEMINI_API_KEY in Cloudflare Pages Secrets to activate photo scanning.');
+        } else if (resp.status === 429) {
+          setReceiptScanStatus('error', 'Rate limit reached', 'Wait a few seconds and snap the receipt again.');
+        } else {
+          setReceiptScanStatus('error', 'Could not read receipt photo', data.message || 'Try a brighter, flatter photo or paste text below.');
+        }
+        return;
+      }
+
+      const parsed = Ingestion.matchStructuredReceipt(data, state.sku_catalog, Layout.COSTCO_STAPLES);
+      if (parsed.totalParsed === 0) {
+        setReceiptScanStatus('error', 'No Costco items found', 'Try snapping a clearer, straight-on photo of the item lines.');
+        return;
+      }
+
+      el.receiptPhotoPreviewWrap.classList.add('hidden');
+      loadParsedReceiptIntoReview(
+        parsed,
+        '✨ Read ' + parsed.totalParsed + ' Costco ' + (parsed.totalParsed === 1 ? 'item' : 'items') + '!'
+      );
+    } catch (err) {
+      setReceiptScanStatus(
+        'error',
+        'Upload failed — check connection',
+        'Retry when you have signal, or paste receipt text below.'
+      );
+    } finally {
+      el.receiptSnapHeroLabel.classList.remove('is-busy');
+    }
   }
 
   function renderReceiptReviewStep() {
@@ -2469,14 +2639,9 @@
 
     el.receiptPhotoInput.addEventListener('change', function () {
       const file = el.receiptPhotoInput.files && el.receiptPhotoInput.files[0];
+      el.receiptPhotoInput.value = '';
       if (!file) return;
-      if (receiptPhotoObjectUrl) {
-        try { URL.revokeObjectURL(receiptPhotoObjectUrl); } catch (e) {}
-      }
-      receiptPhotoObjectUrl = URL.createObjectURL(file);
-      el.receiptPhotoPreviewImg.src = receiptPhotoObjectUrl;
-      el.receiptPhotoPreviewWrap.classList.remove('hidden');
-      showToast('🔒 Photo loaded locally on your phone.');
+      scanReceiptPhotoWithAI(file);
     });
 
     el.loadSampleReceiptBtn.addEventListener('click', function () {
