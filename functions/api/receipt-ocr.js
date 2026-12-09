@@ -36,8 +36,9 @@ const VALID_SECTIONS = [
 ];
 
 const GEMINI_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
 ];
 
 const RECEIPT_SYSTEM_PROMPT = `You are a precision Costco Wholesale thermal receipt parser for the Southlake, TX (#669) warehouse.
